@@ -7,9 +7,9 @@ prototypes change that trade-off?
 ## Current state
 
 The dataset is downloaded and extracted under `data/raw/`. The supplied notebook
-is a CNN demo, not the CLIP baseline described in the proposal. No models have
-been trained on the course data yet; frozen pretrained feature extraction is
-available.
+is a CNN demo, not the CLIP baseline described in the proposal. Frozen CLIP
+features have been extracted, and the first pair of linear classification heads
+has been trained and evaluated on the subclass-only split.
 
 Dataset link from the competition handout:
 <https://drive.google.com/drive/folders/1pu04H7-4pCamLKD3MyeybogXIZ2uZcgx?usp=sharing>
@@ -231,12 +231,89 @@ Implementation references: [CLIP documentation](https://huggingface.co/docs/tran
 [pinned checkpoint](https://huggingface.co/openai/clip-vit-base-patch32/tree/3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268),
 and [PyTorch MPS](https://docs.pytorch.org/docs/stable/notes/mps.html).
 
+## Train the frozen-feature heads
+
+```sh
+uv sync --extra ml --locked
+uv run --extra ml --locked nndl-train-heads --config configs/train_heads.toml
+```
+
+This first training runner supports the subclass-only split. It fits independent
+linear superclass and subclass heads using training images only, with the weighted
+sum of their cross-entropy losses and AdamW. Class IDs are mapped to contiguous
+tensor indices internally; ordered official class IDs are saved with the model.
+The encoder is never loaded or modified during this run.
+
+The checkpoint with the smallest weighted known-class calibration loss is kept,
+with early stopping after the configured patience. Superclass calibration uses
+all calibration images, since their superclasses are familiar. Subclass head
+selection uses only calibration images from known subclasses. Seeds, device,
+optimizer settings, loss weights, epoch limit, filenames, and paths are
+configurable. One device is selected at startup and used for heads, batches,
+losses, and confidence calibration; saved tensors are moved to CPU for portability.
+
+After selecting the heads, subclass novelty is calibrated from maximum-softmax
+confidence using a monotone logistic model. Its two parameters are fitted on
+known and novel calibration subclasses, using binary cross-entropy. Lower
+confidence can only increase predicted novelty. Novel probability is appended
+to the output, with the remaining mass distributed across known class probabilities.
+Labels are chosen by argmax of this final distribution; this produces a monotone
+confidence rejection rule rather than applying an unrelated hard threshold.
+There is no manual adjustment using evaluation results.
+
+Evaluation targets are first read after checkpoint selection and calibration
+finish. The run compares two prespecified variants using the same selected heads:
+closed-set predictions with zero novel mass, and calibrated subclass novelty.
+The superclass novel probability is zero in both, because this experiment has
+no novel superclasses. The runner rejects superclass-novelty folds; their
+superclass-rejection rule still needs implementation.
+
+Outputs under the configured run directory include `heads.pt`, training history,
+calibration parameters, both sets of predictions and metrics, and run metadata.
+Metadata records configuration, input and code hashes, label orders, feature
+provenance, dependency versions, actual device, and selected epoch. Checkpoints
+contain CPU tensors and plain metadata and can be loaded with
+`torch.load(path, map_location="cpu", weights_only=True)`. They are for inference,
+not resuming an interrupted optimizer. Outputs are published together only after
+success; an existing run cannot silently be replaced. Change the output directory
+for a new run.
+
+This is a single-seed baseline. Novel probabilities reflect the calibration
+set's novel prevalence, which may differ from evaluation or hidden-test prevalence.
+Accuracy and cross-entropy must be considered alongside separate seen/novel
+results. Seeded results are not guaranteed bitwise identical across devices.
+Related APIs: [CrossEntropyLoss](https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html)
+and [AdamW](https://docs.pytorch.org/docs/stable/generated/torch.optim.AdamW.html).
+
+### First local run (seed 42)
+
+The configured MPS run selected epoch 96 out of 100 using calibration loss.
+Evaluation contains 384 known-subclass images and 1,045 novel-subclass images;
+all 1,429 images have familiar superclasses.
+
+| Metric | Closed-set heads | Calibrated subclass novelty |
+|---|---:|---:|
+| Superclass accuracy | 99.79% | 99.79% |
+| Subclass accuracy, overall | 25.40% | 74.53% |
+| Subclass accuracy, known | 94.53% | 62.50% |
+| Subclass accuracy, novel | 0.00% | 78.95% |
+| Subclass cross-entropy, overall | 20.2457 | 0.5488 |
+
+The closed-set model assigns zero novel probability, so its cross-entropy on
+novel targets is capped by the evaluator's epsilon of 1e-12; without clipping
+it would be infinite. Overall accuracy is strongly influenced by this split's
+73.13% novel-subclass prevalence. Novelty calibration improves novel detection
+but sacrifices substantial known-class accuracy. These are local, single-seed
+results and are not directly comparable with the competition leaderboard.
+Raw predictions, metrics, checkpoint, history, and provenance are under
+`artifacts/runs/clip_frozen_seed42/` and remain ignored by Git.
+
 ## Next milestones
 
 1. Completed: inspect data layout and CNN demo; audit class counts and label mapping.
 2. Completed: deterministic subclass splits and three superclass novelty folds.
 3. Completed: shared local probability evaluation; official submission schema pending.
-4. Frozen CLIP feature extraction available; train classification heads and obtain the supplied CLIP baseline for comparison.
+4. Completed first frozen CLIP linear-head run; obtain the supplied CLIP baseline for comparison.
 5. Compare frozen and final-block-tuned CLIP/ResNet-18, each with softmax
    rejection and hierarchical prototypes.
 6. Repeat main comparisons, analyze failures, and prepare the report and reproducible code.

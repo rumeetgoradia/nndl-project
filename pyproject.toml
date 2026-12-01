@@ -13,6 +13,7 @@ nndl-audit = "nndl.audit:main"
 nndl-split = "nndl.splits:main"
 nndl-evaluate = "nndl.evaluation:main"
 nndl-features = "nndl.features:main"
+nndl-train-heads = "nndl.training:main"
 
 [build-system]
 requires = ["setuptools>=68"]
