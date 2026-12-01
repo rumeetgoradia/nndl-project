@@ -1,0 +1,19 @@
+[project]
+name = "nndl-animal-classification"
+version = "0.1.0"
+description = "Course project: hierarchical animal classification and novelty detection"
+requires-python = ">=3.11"
+dependencies = ["Pillow"]
+
+[project.scripts]
+nndl-audit = "nndl.audit:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.uv]
+package = true

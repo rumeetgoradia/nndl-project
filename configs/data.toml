@@ -1,0 +1,14 @@
+# All paths resolve relative to this configuration file, independent of cwd.
+[paths]
+train_images = "../data/raw/train_images"
+train_annotations = "../data/raw/train_data.csv"
+superclass_mapping = "../data/raw/superclass_mapping.csv"
+subclass_mapping = "../data/raw/subclass_mapping.csv"
+test_images = "../data/raw/test_images"
+example_predictions = "../data/raw/example_test_predictions.csv"
+
+[outputs]
+directory = "../artifacts/audit"
+train_manifest = "manifest.csv"
+test_manifest = "test_manifest.csv"
+summary = "summary.json"
