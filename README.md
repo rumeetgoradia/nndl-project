@@ -8,7 +8,8 @@ prototypes change that trade-off?
 
 The dataset is downloaded and extracted under `data/raw/`. The supplied notebook
 is a CNN demo, not the CLIP baseline described in the proposal. No models have
-been trained yet.
+been trained on the course data yet; frozen pretrained feature extraction is
+available.
 
 Dataset link from the competition handout:
 <https://drive.google.com/drive/folders/1pu04H7-4pCamLKD3MyeybogXIZ2uZcgx?usp=sharing>
@@ -182,12 +183,60 @@ reported. A known subclass paired with a novel or incompatible superclass is a
 hierarchy violation. This is a local format; the competition's probability
 submission schema still needs confirmation.
 
+## Frozen CLIP features
+
+Install the optional model dependencies and run feature extraction:
+
+```sh
+uv sync --extra ml --locked
+uv run --extra ml --locked nndl-features --config configs/features.toml --limit 8 --output-directory artifacts/features/clip_smoke
+uv run --extra ml --locked nndl-features --config configs/features.toml
+uv run --extra ml --locked python -m unittest discover -s tests -v
+```
+
+Use `--extra ml` in subsequent `uv run` commands to retain model dependencies.
+Without that extra, audit/split/evaluation tools still work, and model integration
+tests are skipped. The core tests do not require downloading model weights.
+
+The shared `select_device()` function chooses CUDA, then MPS, then CPU at startup.
+The chosen device is passed to the model and every batch; there are no hardcoded
+CUDA calls. Set `device` explicitly in `configs/features.toml` only to override
+automatic selection. The same code runs on the local Mac and on Colab with a
+CUDA runtime. If a sandbox hides GPU access, the process may need broader
+execution permissions; changing the selected device cannot grant GPU access.
+
+The first run downloads the official checkpoint (approximately 605 MB) into
+`checkpoints/huggingface/`. The immutable model revision, paths, batch size,
+normalization, offline mode, and output filenames are configurable. The pinned
+checkpoint provides PyTorch weights; these load with `weights_only=True`.
+Preprocessing uses the checkpoint's CLIP image processor, including its resizing
+and normalization settings, rather than substituting custom transforms.
+
+Extraction performs inference only: weights are frozen, gradients are disabled,
+and the model is in evaluation mode. Each image gets a projected, optionally
+unit-normalized float32 feature vector. It is safe to cache all labeled-dataset
+images once because this step does not fit parameters or use labels. Classifier
+heads and prototypes must still be fitted using training split paths only.
+Fine-tuned encoders require new features; this cache is for frozen encoders.
+
+The NPZ contains `features` and an ordered `paths` array to identify matrix rows.
+Metadata records the checkpoint revision, input and output hashes, processor
+settings, library versions, actual device, and batch size. Current image hashes
+are checked against the audit before extraction or reuse. Completed caches are
+published together via a temporary directory; interrupted runs leave no completed
+cache. Matching reruns reuse verified outputs; incompatible or corrupt caches
+are rejected. `--limit` is for smoke tests and must use a separate output folder.
+
+Implementation references: [CLIP documentation](https://huggingface.co/docs/transformers/v4.57.1/model_doc/clip),
+[pinned checkpoint](https://huggingface.co/openai/clip-vit-base-patch32/tree/3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268),
+and [PyTorch MPS](https://docs.pytorch.org/docs/stable/notes/mps.html).
+
 ## Next milestones
 
 1. Completed: inspect data layout and CNN demo; audit class counts and label mapping.
 2. Completed: deterministic subclass splits and three superclass novelty folds.
 3. Completed: shared local probability evaluation; official submission schema pending.
-4. Reproduce the supplied CLIP baseline on local splits.
+4. Frozen CLIP feature extraction available; train classification heads and obtain the supplied CLIP baseline for comparison.
 5. Compare frozen and final-block-tuned CLIP/ResNet-18, each with softmax
    rejection and hierarchical prototypes.
 6. Repeat main comparisons, analyze failures, and prepare the report and reproducible code.
