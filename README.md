@@ -81,10 +81,48 @@ are diagnostics in the summary, not fatal training-data errors.
 - Test failure cases and data integrity with tiny fixtures before running on real data.
 - Save split manifests, seeds, configuration, and dependency versions with experiment results.
 
+## Subclass novelty splits
+
+After running the audit:
+
+```sh
+uv run --locked nndl-split --config configs/splits.toml
+```
+
+This first protocol holds out five subclasses per superclass for calibration and
+five different subclasses for evaluation. The remaining 19 subclasses per
+superclass are known. Within each known subclass, 10% of images go to calibration,
+10% to evaluation, and the remainder to training. Fractions are rounded down,
+with at least one image per held-out known-class partition. Small classes that
+cannot support all three partitions are rejected.
+
+Calibration data is for model selection, probability calibration, and threshold
+tuning. Keep evaluation data untouched until those choices are fixed. All images
+from an unknown subclass go to its assigned partition. The official unlabeled
+test images are never used in these splits.
+
+Settings and output filenames are in `configs/splits.toml`; paths resolve relative
+to that file. Output manifests retain original labels and add `partition`,
+`novelty`, `target_superclass_index`, and `target_subclass_index`. Only the target
+subclass label becomes `87` (novel) for held-out classes. Train subclass heads on
+the known class IDs only; any contiguous tensor-index mapping must be saved with
+the model and translated back to official IDs at evaluation.
+
+The metadata records class assignments, actual image counts, settings, Python
+version, the input-manifest hash, and output-manifest hashes. Splits are stable
+under input row reordering. Identical reruns are accepted; a different split
+cannot silently replace existing outputs. Use a new output directory for a new
+seed or protocol. Exact duplicate images are rejected before splitting.
+
+This protocol measures novel subclasses within familiar superclasses. A separate
+leave-one-superclass-out protocol is still needed for novel superclass detection.
+The proportion of novel images in local splits is artificial; report it and
+seen/novel metrics separately rather than assuming it matches the hidden test set.
+
 ## Next milestones
 
-1. Inspect actual data layout and baseline code; confirm class counts and label mapping.
-2. Save deterministic class-held-out split manifests and check for leakage.
+1. Completed: inspect data layout and CNN demo; audit class counts and label mapping.
+2. Subclass split implementation available; add a superclass novelty protocol next.
 3. Implement shared metrics using the official label order and probability format.
 4. Reproduce the supplied CLIP baseline on local splits.
 5. Compare frozen and final-block-tuned CLIP/ResNet-18, each with softmax
@@ -97,9 +135,9 @@ training, not necessarily absent from pretraining.
 
 ## Decisions pending data inspection
 
-- Real folder/annotation format, baseline source, test prediction schema.
+- Obtain CLIP baseline source; clarify the example/test filename mismatch and probability submission schema.
 - Training hardware and budget.
-- Number of held-out subclasses per superclass and minimum class size.
+- Subclass split counts/fractions are provisional and configurable; freeze them before comparing methods.
 - Superclass novelty protocol: only three superclasses are available; rotate
   the held-out superclass and document limitations of unknown-class calibration.
 - How calibration transfers after retraining on all available classes.
