@@ -114,16 +114,79 @@ under input row reordering. Identical reruns are accepted; a different split
 cannot silently replace existing outputs. Use a new output directory for a new
 seed or protocol. Exact duplicate images are rejected before splitting.
 
-This protocol measures novel subclasses within familiar superclasses. A separate
-leave-one-superclass-out protocol is still needed for novel superclass detection.
+This protocol measures novel subclasses within familiar superclasses.
 The proportion of novel images in local splits is artificial; report it and
 seen/novel metrics separately rather than assuming it matches the hidden test set.
+
+## Superclass novelty folds
+
+```sh
+uv run --locked nndl-split --config configs/superclass_bird.toml
+uv run --locked nndl-split --config configs/superclass_dog.toml
+uv run --locked nndl-split --config configs/superclass_reptile.toml
+```
+
+Each fold keeps one entire superclass for evaluation only; both target labels
+become novel for its images. The remaining two superclasses use the same
+known/unknown subclass splitting rules as above. No held-out superclass image
+may be used for training, model selection, threshold tuning, or probability
+calibration. Original labels are retained for analysis.
+
+With only three superclasses, there is no separate unknown superclass for
+calibration while retaining two known superclasses. Prespecify the superclass
+rejection rule using known-superclass calibration examples (for example, an
+acceptance rate). Do not claim that this calibrates novel-superclass probabilities.
+Subclass unknowns remain within familiar superclasses and cannot serve as true
+unknown-superclass calibration data. Keep selection rules fixed across folds;
+these folds share images and are not independent random repetitions.
+
+## Shared evaluation
+
+After a model produces predictions:
+
+```sh
+uv run --locked nndl-evaluate --config configs/evaluation.toml
+```
+
+The example configuration points to a future CLIP run; no predictions exist yet.
+Change its paths for each run and fold. Local prediction JSON has explicit
+ordered label lists and one record per target image:
+
+```json
+{
+  "superclass_labels": ["0", "1", "3"],
+  "subclass_labels": ["10", "20", "87"],
+  "predictions": [
+    {
+      "path": "example.jpg",
+      "superclass_probabilities": [0.7, 0.2, 0.1],
+      "subclass_probabilities": [0.6, 0.3, 0.1]
+    }
+  ]
+}
+```
+
+These abbreviated class lists illustrate a toy two-superclass/two-subclass model.
+Actual lists must contain exactly that fold's training class IDs plus novel,
+including the novel superclass label even in subclass-only experiments. Join
+predictions by image path, never row position. Ties use the first label in the
+saved label order. Probabilities must be finite, in [0, 1], and sum to one within
+1e-6; the evaluator does not repair or normalize them.
+
+Reports contain overall/seen/novel accuracy and cross-entropy at both levels,
+separate results for seen, novel-subclass, and novel-superclass cases, hierarchy
+violation counts, and input hashes. Accuracy is a fraction, cross-entropy uses
+natural logarithms, and empty groups have null metrics. Target probabilities
+below configured `epsilon` are clipped for finite cross-entropy; their count is
+reported. A known subclass paired with a novel or incompatible superclass is a
+hierarchy violation. This is a local format; the competition's probability
+submission schema still needs confirmation.
 
 ## Next milestones
 
 1. Completed: inspect data layout and CNN demo; audit class counts and label mapping.
-2. Subclass split implementation available; add a superclass novelty protocol next.
-3. Implement shared metrics using the official label order and probability format.
+2. Completed: deterministic subclass splits and three superclass novelty folds.
+3. Completed: shared local probability evaluation; official submission schema pending.
 4. Reproduce the supplied CLIP baseline on local splits.
 5. Compare frozen and final-block-tuned CLIP/ResNet-18, each with softmax
    rejection and hierarchical prototypes.

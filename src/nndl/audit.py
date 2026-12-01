@@ -10,29 +10,9 @@ from pathlib import Path
 from PIL import Image
 
 from nndl.config import AuditConfig, load_config
+from nndl.tables import read_csv, read_mapping
 
 EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff", ".gif"}
-
-
-def read_csv(path: Path, required: set[str]) -> list[dict]:
-    with path.open(newline="", encoding="utf-8-sig") as source:
-        reader = csv.DictReader(source)
-        if not required <= set(reader.fieldnames or []):
-            raise ValueError(f"{path} requires CSV columns {sorted(required)}")
-        rows = list(reader)
-        if any(any(row[key] is None or not row[key].strip() for key in required) for row in rows):
-            raise ValueError(f"{path} contains missing required values")
-        return rows
-
-
-def read_mapping(path: Path) -> dict:
-    rows = read_csv(path, {"index", "class"})
-    result = {row["index"]: row["class"] for row in rows}
-    if len(result) != len(rows):
-        raise ValueError(f"Duplicate label indices in {path}")
-    if not result or len(set(result.values())) != len(result):
-        raise ValueError(f"Empty or duplicate class labels in {path}")
-    return result
 
 
 def inspect_image(path: Path, relative: str) -> tuple[dict, str | None]:

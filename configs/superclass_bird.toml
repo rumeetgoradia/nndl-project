@@ -1,0 +1,19 @@
+[paths]
+manifest = "../artifacts/audit/manifest.csv"
+output_directory = "../data/splits/superclass_bird_seed42"
+
+[split]
+seed = 42
+calibration_unknown_per_superclass = 5
+evaluation_unknown_per_superclass = 5
+known_calibration_fraction = 0.1
+known_evaluation_fraction = 0.1
+novel_subclass_index = "87"
+held_out_superclass_index = "0"
+novel_superclass_index = "3"
+
+[outputs]
+train = "train.csv"
+calibration = "calibration.csv"
+evaluation = "evaluation.csv"
+metadata = "metadata.json"

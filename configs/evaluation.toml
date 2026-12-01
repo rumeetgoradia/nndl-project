@@ -1,0 +1,11 @@
+# Example run paths; prediction output will be created by a future model runner.
+[paths]
+targets = "../data/splits/subclass_seed42/evaluation.csv"
+training = "../data/splits/subclass_seed42/train.csv"
+predictions = "../artifacts/runs/clip_frozen_seed42/predictions.json"
+report = "../artifacts/runs/clip_frozen_seed42/metrics.json"
+
+[evaluation]
+novel_superclass_index = "3"
+novel_subclass_index = "87"
+epsilon = 1e-12

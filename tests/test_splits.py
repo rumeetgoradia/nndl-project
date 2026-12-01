@@ -10,9 +10,9 @@ import unittest
 from nndl.splits import SplitConfig, SplitSettings, generate_splits, load_split_config, save_splits
 
 
-def fixture_rows():
+def fixture_rows(superclasses=2):
     rows = []
-    for superclass in range(2):
+    for superclass in range(superclasses):
         for subclass in range(6):
             for image in range(10):
                 name = f"{superclass}_{subclass}_{image}.jpg"
@@ -128,6 +128,28 @@ metadata = "recipe.json"
             with self.assertRaisesRegex(ValueError, "Refusing to replace"):
                 save_splits(replace(config, settings=replace(self.settings, seed=7)))
             self.assertEqual(payloads, {path.name: path.read_bytes() for path in config.output_directory.iterdir()})
+
+    def test_superclass_is_evaluation_only_with_both_targets_novel(self):
+        rows = fixture_rows(superclasses=3)
+        settings = replace(self.settings, held_out_superclass_index="2", novel_superclass_index="3")
+        partitions, metadata = generate_splits(rows, settings)
+        for partition in ["train", "calibration"]:
+            self.assertNotIn("2", {row["superclass_index"] for row in partitions[partition]})
+        unknown = [row for row in partitions["evaluation"] if row["superclass_index"] == "2"]
+        self.assertEqual(len(unknown), 60)
+        for row in unknown:
+            self.assertEqual(row["novelty"], "novel_superclass")
+            self.assertEqual((row["target_superclass_index"], row["target_subclass_index"]), ("3", "99"))
+        self.assertEqual(sum(map(len, partitions.values())), len(rows))
+        self.assertEqual(metadata["protocol"], "held_out_superclass")
+        self.assertEqual((partitions, metadata), generate_splits(list(reversed(rows)), settings))
+
+    def test_invalid_superclass_settings_are_rejected(self):
+        for settings in [replace(self.settings, held_out_superclass_index="2"),
+                         replace(self.settings, held_out_superclass_index="9", novel_superclass_index="3"),
+                         replace(self.settings, held_out_superclass_index="2", novel_superclass_index="0")]:
+            with self.assertRaises(ValueError):
+                generate_splits(fixture_rows(3), settings)
 
 
 if __name__ == "__main__":
