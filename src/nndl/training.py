@@ -19,7 +19,7 @@ LEVELS = ("superclass", "subclass")
 REQUIRED = {"path", "sha256", "superclass_index", "subclass_index", "target_superclass_index", "target_subclass_index"}
 
 
-def validate_partitions(groups, audit_rows, feature_paths, novel_ids):
+def validate_partitions(groups, audit_rows, feature_paths, novel_ids, allow_novel_superclasses=False):
     """Check original labels, hashes, split isolation, and the intended protocol."""
     audit = {row["path"]: row for row in audit_rows}
     available = set(feature_paths)
@@ -41,8 +41,13 @@ def validate_partitions(groups, audit_rows, feature_paths, novel_ids):
                 raise ValueError(f"Duplicate image in partition {name}")
             paths.add(path)
             hashes.add(row["sha256"])
-            if row["target_superclass_index"] != row["superclass_index"] or row["superclass_index"] not in training_classes["superclass"]:
-                raise ValueError("This runner supports subclass novelty only; all superclasses must be known.")
+            if row["superclass_index"] not in training_classes["superclass"]:
+                if not allow_novel_superclasses:
+                    raise ValueError("This runner supports subclass novelty only; all superclasses must be known.")
+                if name != "evaluation" or row["target_superclass_index"] != novel_ids["superclass"] or row["target_subclass_index"] != novel_ids["subclass"]:
+                    raise ValueError("Novel superclasses must be evaluation-only and novel at both target levels.")
+            elif row["target_superclass_index"] != row["superclass_index"]:
+                raise ValueError("Known superclass target differs from the original class.")
             target = row["target_subclass_index"]
             if target == novel_ids["subclass"]:
                 if name == "train" or row["subclass_index"] in training_classes["subclass"]:

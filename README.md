@@ -480,6 +480,71 @@ and relative method rankings vary across splits; these two runs do not justify
 declaring one classifier the winner. The second rejection run's full outputs are
 under `artifacts/runs/rejection_split43/`; first-split artifacts remain unchanged.
 
+## Superclass novelty experiments
+
+```sh
+uv run --extra ml --locked nndl-superclass --config configs/superclass_experiments.toml
+```
+
+This runs both methods in three folds, withholding bird, dog, or reptile entirely
+from task-specific training and validation. Each method retains two known
+superclasses and 38 known subclasses. Within those two superclasses, five
+subclasses each are reserved for validation novelty and five different ones
+for evaluation novelty. Held-out-superclass images have novel targets at both
+levels and appear in evaluation only.
+
+Heads are retrained from scratch using the existing head-training settings.
+Prototypes are rebuilt from each fold's training features; their temperature
+grid comes from the existing prototype configuration. The superclass experiment's
+`inference.device` controls the single shared device; inference batch size is
+also controlled there. Subclass probability mapping uses the configured
+equal-prior calibration, and both methods route subclasses through the chosen
+known superclass. Rejecting a superclass forces a novel subclass decision.
+
+With only three superclasses, no distinct unknown superclass is available for
+validation while retaining two known superclasses. The superclass rejection
+cutoff therefore retains at least 95% of known validation examples, including
+unknown subclasses from those familiar superclasses. No unknown-superclass
+labels or images select the cutoff. Both methods' cutoffs are fixed before
+that fold's evaluation targets are read.
+
+Superclass probabilities use fixed sigmoid smoothing around this known-only
+cutoff. Width is the known-validation score standard deviation times the
+configured multiplier, bounded by a minimum width. These are heuristic novelty
+scores, not probabilities calibrated on unknown superclasses. The subclass
+novel mass includes superclass novel mass, so its cross-entropy also inherits
+that probability uncertainty. Explicit hierarchical decisions determine accuracy;
+the saved probability vectors determine cross-entropy. A counterpart with
+superclass rejection disabled is saved for each method. Do not present the
+heuristic CE values as evidence of verified unknown-superclass calibration.
+
+The single experiment configuration controls fold configuration paths, methods,
+source model configurations, inference, calibration, gate settings, and output
+names. All output directories are immutable. Checkpoints, calibration, history,
+predictions, metrics, and provenance are stored per `fold/method`; the root
+contains the summary and experiment metadata.
+
+### Results on the three folds
+
+| Held-out superclass | Method | Known superclass accuracy | Novel superclass detection | Superclass CE |
+|---|---|---:|---:|---:|
+| Bird | Heads | 93.74% | 99.35% | 0.3252 |
+| Bird | Prototypes | 93.65% | 99.84% | 0.1485 |
+| Dog | Heads | 92.82% | 98.61% | 0.3858 |
+| Dog | Prototypes | 87.49% | 99.95% | 0.1921 |
+| Reptile | Heads | 97.03% | 95.92% | 0.2769 |
+| Reptile | Prototypes | 90.49% | 91.89% | 0.3643 |
+
+Unweighted means across the three folds: heads retain 94.53% known-superclass
+accuracy and detect 97.96% novel superclasses; prototypes achieve 90.54% and
+97.23%. These folds overlap and are not independent test sets. Both methods
+have zero hard-decision hierarchy violations. Unknown-superclass detection is
+stronger here than fine subclass rejection, which remains variable. Full
+superclass/subclass accuracy and CE, seen/novel breakdowns, separate novelty
+cases, and rejection-disabled comparisons are saved under
+`artifacts/runs/superclass_seed42/`. No leaderboard claim follows from these
+different local evaluation distributions.
+
 ## Requirements checkpoint (December 4)
 
 Reviewed against `project_handout.pdf`, the competition instructions, and our
@@ -490,9 +555,9 @@ our local results do not establish that without the same test/evaluation setup.
 
 | Course/competition requirement | Current state | Remaining work |
 |---|---|---|
-| Predict superclass and subclass, including novel at each level | Subclass experiments completed; superclass splits prepared | Implement and run superclass novelty detection |
+| Predict superclass and subclass, including novel at each level | Local subclass experiments and all three superclass novelty folds completed | Final selected model and all-class test inference/export |
 | Compare more than one model/method version and analyze trade-offs | Linear heads, hierarchical prototypes, and rejection variants on two splits | Consolidate comparisons and representative errors |
-| Accuracy and categorical cross-entropy at both levels; seen/novel breakdowns | Shared evaluator implemented; subclass results available | Fill superclass-novelty rows; retain probability/decision distinction |
+| Accuracy and categorical cross-entropy at both levels; seen/novel breakdowns | All local cases reported, including superclass novelty | Improve/qualify unknown-superclass probability estimates; retain probability/decision distinction |
 | Compare with the provided CLIP baseline | Baseline table inspected; supplied download contains a CNN demo | Obtain baseline implementation or clearly label a reimplementation; official scores are not directly comparable with local splits |
 | Reproducible experiment code | Configurations, locked dependencies, cached-input checks, tests, and saved provenance | Final reproduction commands and selected-model inference/export |
 | NeurIPS-format PDF, recommended 4–6 pages plus references | Proposal and documented local experiments | Write final methods/results/discussion, figures, references, team contributions |
@@ -503,7 +568,8 @@ Separate proposal commitments still outstanding: ResNet-18 comparison, frozen
 versus partially fine-tuned encoders, final selection and retraining on all
 available training classes. Additional unfreezing and simulated-unknown training
 were optional. Stop expanding the rejection search now; prioritize superclass
-coverage, the encoder comparison, and the report. No claim of beating the course
+coverage (now evaluated locally), the encoder comparison, and the report. The
+proposal's central frozen-versus-fine-tuned comparison remains untested. No claim of beating the course
 baseline or completing all deliverables is warranted yet.
 
 ## Next milestones
@@ -512,8 +578,8 @@ baseline or completing all deliverables is warranted yet.
 2. Completed: deterministic subclass splits and three superclass novelty folds.
 3. Completed: shared local probability evaluation; official submission schema pending.
 4. Completed first frozen CLIP linear-head run; obtain the supplied CLIP baseline for comparison.
-5. First frozen CLIP confidence/prototype comparison completed. Extend to
-   superclass rejection, ResNet-18, and partial fine-tuning.
+5. Frozen CLIP confidence/prototype and superclass rejection comparisons completed.
+   Next: ResNet-18 and partial fine-tuning.
 6. Repeat main comparisons, analyze failures, and prepare the report and reproducible code.
 
 Do not select thresholds on final evaluation classes or use leaderboard results
@@ -523,10 +589,9 @@ training, not necessarily absent from pretraining.
 ## Decisions pending data inspection
 
 - Obtain CLIP baseline source; clarify the example/test filename mismatch and probability submission schema.
-- Training hardware and budget.
+- Training uses the local Mac GPU via automatic device selection; budget the encoder comparisons.
 - Subclass split counts/fractions are provisional and configurable; freeze them before comparing methods.
-- Superclass novelty protocol: only three superclasses are available; rotate
-  the held-out superclass and document limitations of unknown-class calibration.
+- Superclass novelty probability limitation: known-only cutoffs are evaluated, but unknown-superclass posterior calibration remains unsupported by validation positives.
 - How calibration transfers after retraining on all available classes.
 
 The final deliverables are a 4–6 page NeurIPS-style PDF plus references,
