@@ -434,6 +434,78 @@ Every new probability mapping has worse evaluation cross-entropy than its
 original mapping. There is no across-the-board winner. Full outputs are under
 `artifacts/runs/rejection_seed42/`; previous runs remain unchanged.
 
+### Repeat on class split 43
+
+The second run changes the class split seed from 42 to 43. Training initialization
+and shuffling seed remain 42, and all model, optimizer, temperature-grid,
+calibration, rejection, and selection settings remain unchanged. Heads are
+trained from scratch and prototypes are rebuilt using the new training images.
+Frozen features are reused because no task-specific fitting occurred in the encoder.
+
+```sh
+uv run --extra ml --locked nndl-split --config configs/splits_seed43.toml
+uv run --extra ml --locked nndl-train-heads --config configs/train_heads_split43.toml
+uv run --extra ml --locked nndl-prototypes --config configs/prototypes_split43.toml
+uv run --extra ml --locked nndl-rejection --config configs/rejection_split43.toml
+```
+
+Split 43 has 3,382 training images, 1,453 validation images (406 known, 1,047
+novel), and 1,453 evaluation images with the same known/novel counts. There are
+still 57 training subclasses and 15 distinct unknown subclasses each for
+validation and evaluation. Only two of its novel evaluation subclasses overlap
+the first split's novel evaluation subclasses. The datasets still share images
+across runs, so these are overlapping resplits rather than independent test sets.
+
+The linear heads selected epoch 98 using validation loss. Prototype temperatures
+were again 0.01 at both levels. All rejection policies were fixed on this split's
+validation set before reading its evaluation targets. Validation selected
+`prototypes/balanced_argmax`; this is different from the first split's choice.
+
+| Source and policy, split 43 | Known accuracy | Novel accuracy | Mean of both | Cross-entropy |
+|---|---:|---:|---:|---:|
+| Heads, original | 0.00% | 100.00% | 50.00% | 0.4756 |
+| Heads, equal-prior mapping | 82.02% | 76.79% | 79.41% | 0.4982 |
+| Heads, 95% validation acceptance cutoff | 93.60% | 44.41% | 69.00% | 0.4982 |
+| Heads, equal-group accuracy cutoff | 70.69% | 87.39% | 79.04% | 0.4982 |
+| Prototypes, original | 20.20% | 98.95% | 59.57% | 0.6116 |
+| Prototypes, equal-prior mapping | 64.29% | 84.62% | 74.45% | 0.6838 |
+| Prototypes, 95% validation acceptance cutoff | 88.18% | 27.98% | 58.08% | 0.6838 |
+| Prototypes, equal-group accuracy cutoff | 58.87% | 72.40% | 65.63% | 0.6838 |
+
+Equal-prior mappings improve the mean of known and novel accuracy for both
+classifiers on both splits. Their two-split means are 75.41% for heads and
+75.08% for prototypes, versus 60.36% and 56.91% for their original mappings.
+Probability cross-entropy worsens on both splits. Validation-selected methods
+and relative method rankings vary across splits; these two runs do not justify
+declaring one classifier the winner. The second rejection run's full outputs are
+under `artifacts/runs/rejection_split43/`; first-split artifacts remain unchanged.
+
+## Requirements checkpoint (December 4)
+
+Reviewed against `project_handout.pdf`, the competition instructions, and our
+proposal. This is the predefined transfer-learning project: the course emphasizes
+method comparisons and analysis, rather than leaderboard rank alone. The
+competition also asks us to improve novelty performance relative to its baseline;
+our local results do not establish that without the same test/evaluation setup.
+
+| Course/competition requirement | Current state | Remaining work |
+|---|---|---|
+| Predict superclass and subclass, including novel at each level | Subclass experiments completed; superclass splits prepared | Implement and run superclass novelty detection |
+| Compare more than one model/method version and analyze trade-offs | Linear heads, hierarchical prototypes, and rejection variants on two splits | Consolidate comparisons and representative errors |
+| Accuracy and categorical cross-entropy at both levels; seen/novel breakdowns | Shared evaluator implemented; subclass results available | Fill superclass-novelty rows; retain probability/decision distinction |
+| Compare with the provided CLIP baseline | Baseline table inspected; supplied download contains a CNN demo | Obtain baseline implementation or clearly label a reimplementation; official scores are not directly comparable with local splits |
+| Reproducible experiment code | Configurations, locked dependencies, cached-input checks, tests, and saved provenance | Final reproduction commands and selected-model inference/export |
+| NeurIPS-format PDF, recommended 4–6 pages plus references | Proposal and documented local experiments | Write final methods/results/discussion, figures, references, team contributions |
+| Algorithm box, model equations, or formal statement for full technical-quality marks | Methods implemented | Include model/rejection equations or an algorithm box in the report |
+| Final submission | Deadline in handout: December 14, 2026, 2 p.m. | Confirm prediction schema/filename mismatch; package code and report for submission |
+
+Separate proposal commitments still outstanding: ResNet-18 comparison, frozen
+versus partially fine-tuned encoders, final selection and retraining on all
+available training classes. Additional unfreezing and simulated-unknown training
+were optional. Stop expanding the rejection search now; prioritize superclass
+coverage, the encoder comparison, and the report. No claim of beating the course
+baseline or completing all deliverables is warranted yet.
+
 ## Next milestones
 
 1. Completed: inspect data layout and CNN demo; audit class counts and label mapping.
