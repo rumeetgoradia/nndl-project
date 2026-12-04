@@ -38,8 +38,10 @@ def _summary(records):
 
 def evaluate_predictions(targets: list[dict], training: list[dict], payload: dict,
                          novel_superclass_index: str, novel_subclass_index: str,
-                         epsilon: float = 1e-12) -> dict:
+                         epsilon: float = 1e-12, use_explicit_decisions: bool = False) -> dict:
     """Compute fractions and mean cross-entropies in nats; never normalize inputs."""
+    if type(use_explicit_decisions) is not bool:
+        raise ValueError("use_explicit_decisions must be a boolean.")
     if type(epsilon) not in (int, float) or not math.isfinite(epsilon) or not 0 < epsilon < 1:
         raise ValueError("epsilon must be finite and between 0 and 1.")
     if not targets or not training:
@@ -87,6 +89,11 @@ def evaluate_predictions(targets: list[dict], training: list[dict], payload: dic
         for level, novel in novel_ids.items():
             values = predictions[path][f"{level}_probabilities"]
             predicted[level] = _probabilities(values, labels[level])
+            if use_explicit_decisions:
+                decision = predictions[path][f"predicted_{level}_index"]
+                if not isinstance(decision, str) or decision not in labels[level]:
+                    raise ValueError(f"Explicit {level} decision must be an allowed string class ID.")
+                predicted[level] = decision
             truth = target[f"target_{level}_index"]
             if truth not in labels[level]:
                 raise ValueError(f"Target class {truth} is outside the {level} prediction space.")
@@ -97,7 +104,7 @@ def evaluate_predictions(targets: list[dict], training: list[dict], payload: dic
             })
         if predicted["subclass"] != novel_subclass_index and hierarchy[predicted["subclass"]] != predicted["superclass"]:
             hierarchy_violations += 1
-    return {
+    report = {
         "epsilon": epsilon, "label_order": labels,
         **{level: {
             "overall": _summary(samples),
@@ -108,6 +115,10 @@ def evaluate_predictions(targets: list[dict], training: list[dict], payload: dic
                     for case in ["seen", "novel_subclass", "novel_superclass"]},
         "hierarchy": {"violations": hierarchy_violations, "rate": hierarchy_violations / len(targets)},
     }
+    if use_explicit_decisions:
+        report["accuracy_source"] = "explicit_decisions"
+        report["cross_entropy_source"] = "probabilities"
+    return report
 
 
 def run_evaluation(config_path: Path) -> dict:
@@ -119,8 +130,9 @@ def run_evaluation(config_path: Path) -> dict:
     if set(config["paths"]) != {"targets", "training", "predictions", "report"}:
         raise ValueError("Expected [paths] with targets, training, predictions, report; and [evaluation].")
     settings = config["evaluation"]
-    if set(settings) != {"novel_superclass_index", "novel_subclass_index", "epsilon"}:
-        raise ValueError("[evaluation] requires novel_superclass_index, novel_subclass_index, epsilon.")
+    required = {"novel_superclass_index", "novel_subclass_index", "epsilon"}
+    if not required <= settings.keys() or settings.keys() - required - {"use_explicit_decisions"}:
+        raise ValueError("[evaluation] requires novel_superclass_index, novel_subclass_index, epsilon; use_explicit_decisions is optional.")
     if any(not isinstance(settings[key], str) or not settings[key].strip() for key in ["novel_superclass_index", "novel_subclass_index"]):
         raise ValueError("Novel label IDs must be nonempty strings.")
     if any(not isinstance(value, str) or not value.strip() for value in config["paths"].values()):

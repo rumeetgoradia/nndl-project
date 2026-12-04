@@ -15,6 +15,7 @@ nndl-evaluate = "nndl.evaluation:main"
 nndl-features = "nndl.features:main"
 nndl-train-heads = "nndl.training:main"
 nndl-prototypes = "nndl.prototypes:main"
+nndl-rejection = "nndl.rejection:main"
 
 [build-system]
 requires = ["setuptools>=68"]

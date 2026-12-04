@@ -1,0 +1,36 @@
+[paths]
+features_config = "features.toml"
+train = "../data/splits/subclass_seed42/train.csv"
+calibration = "../data/splits/subclass_seed42/calibration.csv"
+evaluation = "../data/splits/subclass_seed42/evaluation.csv"
+heads_checkpoint = "../artifacts/runs/clip_frozen_seed42/heads.pt"
+heads_metadata = "../artifacts/runs/clip_frozen_seed42/run_metadata.json"
+prototypes_checkpoint = "../artifacts/runs/clip_prototypes_seed42/prototypes.pt"
+prototypes_metadata = "../artifacts/runs/clip_prototypes_seed42/run_metadata.json"
+output_directory = "../artifacts/runs/rejection_seed42"
+
+[inference]
+device = "auto"
+batch_size = 256
+
+[calibration]
+steps = 500
+learning_rate = 0.05
+weight_decay = 0.0001
+target_novel_prior = 0.5
+
+[rejection]
+known_acceptance = 0.95
+epsilon = 1e-12
+
+[labels]
+novel_superclass_index = "3"
+novel_subclass_index = "87"
+
+[outputs]
+summary = "summary.json"
+policies = "policies.json"
+validation_sweep = "validation_sweep.json"
+metadata = "run_metadata.json"
+predictions_template = "{source}_{policy}_predictions.json"
+metrics_template = "{source}_{policy}_metrics.json"

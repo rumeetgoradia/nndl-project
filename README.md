@@ -366,6 +366,74 @@ were fitted on validation data with 76.50% novel prevalence. No settings were
 adjusted after inspecting these evaluation results. This single-split finding
 needs confirmation on further prespecified splits.
 
+## Rejection policy experiments
+
+```sh
+uv run --extra ml --locked nndl-rejection --config configs/rejection.toml
+```
+
+This runner loads the saved heads and prototypes without retraining them. It
+checks feature and split hashes against both source runs. For each source it
+compares four prespecified policies:
+
+- `original_argmax`: the original validation-fitted novelty probabilities.
+- `balanced_argmax`: refit the novelty mapping with known and novel examples
+  weighted to the configured prior (0.5 by default), then choose probability argmax.
+- `keep_known`: a direct score cutoff retaining at least 95% of known validation
+  images (configurable). Tied scores are kept together. This is acceptance, not
+  correct classification; accepted images can still get the wrong subclass.
+- `balanced_cutoff`: select the cutoff maximizing the mean of correctly classified
+  known images and correctly rejected novel images. Ties prefer higher known
+  accuracy, then higher known acceptance.
+
+Cutoffs use `1 - max softmax` for heads and cosine distance to the nearest
+permitted subclass prototype for prototypes. All cutoff search and probability
+fitting use validation data only. The validation-selected source/policy is fixed
+and saved before evaluation targets are read. The entire validation sweep is
+saved, including the reject-all endpoint without nonfinite JSON numbers.
+
+Hard-cutoff policies output explicit predicted class IDs alongside probability
+vectors. Their accuracy uses the explicit decisions; their cross-entropy uses
+the same balanced-prior probability vectors as `balanced_argmax`. Moving a
+cutoff therefore does not change cross-entropy. This separates the rejection
+decision from probability estimation instead of manufacturing probabilities to
+force a particular argmax. Reports label both sources. To reproduce a hard-cutoff
+report through `nndl-evaluate`, set `use_explicit_decisions = true` in its
+configuration. The default remains probability argmax for existing experiments.
+The official competition's treatment of decisions/probabilities still needs
+confirmation before submission.
+
+Equal-prior weighting is an operating assumption, not a claim that half of future
+images will be novel. It improves the balance of group influence during fitting
+but can worsen cross-entropy on the actual evaluation mixture. Threshold policies
+share its probability estimates; only the decision changes. This experiment
+reuses a previously inspected split and is exploratory. Confirm chosen rules on
+additional prespecified class splits before claiming general improvements.
+
+### Rejection comparison on seed 42
+
+Validation selected `heads/balanced_cutoff` using mean known/novel accuracy,
+with conservative tie-breaking. No evaluation result was used to choose that policy.
+
+| Source and policy | Known subclass accuracy | Novel accuracy | Mean of both | Overall accuracy | Cross-entropy |
+|---|---:|---:|---:|---:|---:|
+| Heads, original | 62.50% | 78.95% | 70.72% | 74.53% | 0.5488 |
+| Heads, equal-prior mapping | 80.73% | 62.11% | 71.42% | 67.11% | 0.6550 |
+| Heads, 95% validation acceptance cutoff | 90.36% | 39.81% | 65.09% | 53.39% | 0.6550 |
+| Heads, equal-group accuracy cutoff | 73.44% | 69.95% | 71.69% | 70.89% | 0.6550 |
+| Prototypes, original | 8.59% | 99.90% | 54.25% | 75.37% | 0.5712 |
+| Prototypes, equal-prior mapping | 61.46% | 89.95% | 75.71% | 82.30% | 0.6455 |
+| Prototypes, 95% validation acceptance cutoff | 87.50% | 30.72% | 59.11% | 45.98% | 0.6455 |
+| Prototypes, equal-group accuracy cutoff | 64.84% | 75.12% | 69.98% | 72.36% | 0.6455 |
+
+The prototype equal-prior mapping shows the largest observed improvement in
+known/novel balance on evaluation, but it was not the policy selected by
+validation. The validation-selected heads cutoff improves that balance only
+modestly (70.72% to 71.69%) while trading novel detection for known accuracy.
+Every new probability mapping has worse evaluation cross-entropy than its
+original mapping. There is no across-the-board winner. Full outputs are under
+`artifacts/runs/rejection_seed42/`; previous runs remain unchanged.
+
 ## Next milestones
 
 1. Completed: inspect data layout and CNN demo; audit class counts and label mapping.
