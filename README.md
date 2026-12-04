@@ -308,14 +308,72 @@ results and are not directly comparable with the competition leaderboard.
 Raw predictions, metrics, checkpoint, history, and provenance are under
 `artifacts/runs/clip_frozen_seed42/` and remain ignored by Git.
 
+## Hierarchical mean prototypes
+
+```sh
+uv run --extra ml --locked nndl-prototypes --config configs/prototypes.toml
+```
+
+This implements the proposal's simple training-feature averages, not a
+reproduction of the learned prototype architectures in its related work.
+Image vectors are normalized, averaged per superclass/subclass, and the means
+are normalized again. Every mean uses training images only. Superclass means
+weight each training image equally, rather than weighting subclasses equally.
+
+Prediction first chooses the superclass with the highest cosine similarity,
+then compares subclass prototypes only within that superclass. This hard routing
+prevents incompatible superclass/subclass predictions, but a wrong superclass
+can exclude the correct subclass. Cosine similarities become known-class
+probabilities through softmax; separate temperatures are selected from the
+configured grid using known-label validation cross-entropy. These are separate
+level-wise distributions with hard routing, not a joint hierarchical probability model.
+
+Novelty uses cosine distance from the nearest permitted subclass prototype.
+The same monotone logistic calibration family used for the heads turns that
+distance into novel probability and distributes the remaining mass over known
+subclasses. This makes the novelty score, rather than a different calibration
+family, the main distinction. Superclass rejection is still disabled in this
+subclass-only experiment. Evaluation labels are first read after prototypes,
+temperatures, and novelty calibration are fixed.
+
+Paths, output filenames, device, batch size, temperature candidates, and
+calibration settings are configurable. Outputs include a reloadable CPU
+`prototypes.pt` checkpoint, temperature search, calibration, predictions, metrics,
+and provenance. Run directories cannot be silently replaced. The confidence
+baseline's existing artifacts remain unchanged.
+
+### First comparison on the same split
+
+Both methods use identical frozen features and identical training, validation,
+and evaluation manifests (verified by hashes). Prototype temperatures selected
+on validation were 0.01 at both levels.
+
+| Metric | Linear heads + confidence novelty | Hierarchical prototypes + distance novelty |
+|---|---:|---:|
+| Superclass accuracy | 99.79% | 99.58% |
+| Known-subclass accuracy before novelty rejection | 94.53% | 90.10% |
+| Known-subclass accuracy after rejection | 62.50% | 8.59% |
+| Novel-subclass accuracy | 78.95% | 99.90% |
+| Overall subclass accuracy | 74.53% | 75.37% |
+| Mean of known and novel subclass accuracies | 70.72% | 54.25% |
+| Overall subclass cross-entropy | 0.5488 | 0.5712 |
+
+The prototype detector rejects too many known images. Its slightly higher
+overall accuracy reflects this split's 73.13% novel prevalence and does not
+indicate a better known/novel balance. Always predicting novel would itself
+achieve 73.13% overall accuracy on this split. Both methods' novelty mappings
+were fitted on validation data with 76.50% novel prevalence. No settings were
+adjusted after inspecting these evaluation results. This single-split finding
+needs confirmation on further prespecified splits.
+
 ## Next milestones
 
 1. Completed: inspect data layout and CNN demo; audit class counts and label mapping.
 2. Completed: deterministic subclass splits and three superclass novelty folds.
 3. Completed: shared local probability evaluation; official submission schema pending.
 4. Completed first frozen CLIP linear-head run; obtain the supplied CLIP baseline for comparison.
-5. Compare frozen and final-block-tuned CLIP/ResNet-18, each with softmax
-   rejection and hierarchical prototypes.
+5. First frozen CLIP confidence/prototype comparison completed. Extend to
+   superclass rejection, ResNet-18, and partial fine-tuning.
 6. Repeat main comparisons, analyze failures, and prepare the report and reproducible code.
 
 Do not select thresholds on final evaluation classes or use leaderboard results
