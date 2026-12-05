@@ -6,10 +6,12 @@ prototypes change that trade-off?
 
 ## Current state
 
-The dataset is downloaded and extracted under `data/raw/`. The supplied notebook
-is a CNN demo, not the CLIP baseline described in the proposal. Frozen CLIP
-features have been extracted, and the first pair of linear classification heads
-has been trained and evaluated on the subclass-only split.
+The data audit, two subclass novelty splits, three superclass novelty folds,
+and frozen CLIP head/prototype comparisons are complete. Final-block fine-tuning
+and two validation-selection recipes did not establish an improvement over frozen
+CLIP. The latest conservative recipe is documented below. Emma's ResNet-18 baseline
+remains a separate pending comparison. A working report is in `report/draft.tex`;
+it does not yet represent a completed course submission.
 
 Dataset link from the competition handout:
 <https://drive.google.com/drive/folders/1pu04H7-4pCamLKD3MyeybogXIZ2uZcgx?usp=sharing>
@@ -738,3 +740,100 @@ suite covers the new selection rule, tie handling, accuracy weighting, invalid
 configuration, and complete offline runs under both selection criteria. New run
 artifacts live in `artifacts/runs/clip_last_block_balanced_seed42/` and
 `artifacts/runs/clip_last_block_balanced_split43/`, separate from earlier runs.
+
+
+### Conservative fine-tuning recipe
+
+The next predefined comparison reduces both learning rates by a factor of ten:
+encoder `1e-6`, heads `1e-4`. All other settings, including the frozen starting
+checkpoints, class splits, 50% assumed novel prior, balanced validation selection,
+10-epoch cap, and three-epoch patience, remain unchanged. This tests a smaller-step
+recipe, not either learning rate in isolation. Evaluation labels are not used to
+choose a checkpoint or tune a cutoff. Because previous evaluation results motivated
+this follow-up, it remains exploratory even with validation-only selection.
+
+```sh
+uv run --extra ml --locked nndl-finetune --config configs/finetune_clip_conservative.toml
+uv run --extra ml --locked nndl-finetune --config configs/finetune_clip_conservative_split43.toml
+```
+
+This uses the same tested runner and creates separate output directories. No
+shared frozen-feature or ResNet baseline code changes are needed.
+
+
+The smaller-step recipe retained epoch zero on split 42. On split 43 it selected
+epoch 1: balanced validation accuracy rose only from 69.266% to 69.379%.
+
+| Class split | Selected epoch | Familiar evaluation accuracy | Unfamiliar evaluation detection | Mean | Subclass cross-entropy |
+|---|---:|---:|---:|---:|---:|
+| 42, frozen comparator | 0 | 80.73% | 62.11% | 71.42% | 0.6550 |
+| 42, conservative selection | 0 | 80.73% | 62.11% | 71.42% | 0.6550 |
+| 43, frozen comparator | 0 | 82.02% | 76.79% | 79.41% | 0.4982 |
+| 43, conservative selection | 1 | 84.24% | 74.21% | 79.22% | 0.5084 |
+
+The second split's small validation gain did not translate into a better evaluation
+balance or cross-entropy. It improved familiar accuracy by 2.22 percentage points
+and reduced unfamiliar detection by 2.58 points. These are small, exploratory
+differences with no uncertainty estimate; they do not establish a statistically
+meaningful difference. This additional recipe provides no evidence to replace
+frozen CLIP. Stop expanding the learning-rate search for now; preserve these
+negative results for the report and prioritize the remaining encoder comparison,
+official baseline/submission clarification, and final deliverables.
+
+The six new reports are recomputed from saved predictions, selected epochs are
+checked against validation history, and checkpoints are reloaded on CPU and
+compared with saved MPS predictions. Only the final block may differ from the
+pretrained encoder. This follow-up adds configurations and results; it does not
+change the training runner or dependencies.
+
+
+## Report draft and submission work
+
+A five-page working draft is in `report/draft.tex`, including model equations,
+protocol details, three result tables, and explicit limitations. It leaves related
+work expansion, the ResNet comparison, final all-class training/export, and the
+team contribution statement open. The results are not an official leaderboard
+comparison. Build the PDF without data or model artifacts using the tracked tables:
+
+```sh
+make -C report pdf
+```
+
+Output: `artifacts/report/draft.pdf` (ignored). Requires a LaTeX installation with
+`pdflatex`. `LATEX` and `OUTPUT_DIR` are configurable Make variables. To refresh
+tables from local run artifacts:
+
+```sh
+make -C report tables
+```
+
+`report/experiments.toml` configures input metric/metadata paths, display labels,
+split labels, and output filenames. The standard-library collector checks finite
+metrics and counts, computes displayed averages, escapes LaTeX labels, and saves
+SHA-256 provenance. Aggregate tables and provenance are tracked; predictions,
+weights, raw images, and compiled PDFs remain excluded. Rebuild after refreshing.
+
+The course-hosted style URL returned HTTP 401 on December 5. The draft uses the
+unmodified [official NeurIPS 2026 template archive](https://media.neurips.cc/Conferences/NeurIPS2026/Formatting_Instructions_For_NeurIPS_2026.zip)
+in preprint mode; its source and checksums are in `report/template_provenance.json`.
+Confirm equivalence to the course-hosted style before final submission.
+
+Immediate remaining tasks:
+
+1. Integrate Emma's frozen ResNet-18 comparison on the same splits.
+2. Obtain the official CLIP baseline implementation and leaderboard instructions.
+3. Clarify the 1,197 example filenames absent from the test archive, output ordering,
+   class/probability columns, and whether hard labels accompany probabilities.
+4. Decide how to calibrate rejection after retraining on all 87 subclasses; the
+   held-out-subclass experiments alone do not settle this transfer question.
+5. Train the final selected model, implement official-format inference/export,
+   and verify filenames, label order, probabilities, and hierarchy decisions.
+6. Add representative errors, complete related work and both authors' confirmed
+   contributions, and finalize the PDF and reproducible code for submission.
+
+Suggested clarification to course staff (draft only; not sent):
+"Our downloaded test archive contains 11,180 images, but the example predictions
+list 12,377 filenames (1,197 are absent from the archive). Is there an updated
+archive or authoritative filename list? For categorical cross-entropy, what are
+the required probability columns and class ordering at each label level? Where
+can we obtain the CLIP/B-32 baseline implementation and current leaderboard link?"

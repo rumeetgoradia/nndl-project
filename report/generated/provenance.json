@@ -1,0 +1,109 @@
+{
+  "config_sha256": "f632a78626097d410d0ded1c788ea5e7161bc39e86af6b80ebf94a30ac0b28de",
+  "sources": [
+    {
+      "path": "../artifacts/runs/rejection_seed42/heads_original_argmax_metrics.json",
+      "sha256": "cd4515e09bbdc3deed557c4184f60aaac96982bf59467f3b5b0f7d26bf059569"
+    },
+    {
+      "path": "../artifacts/runs/rejection_seed42/heads_balanced_argmax_metrics.json",
+      "sha256": "2b3c29182356c63399be2c95f235099b2ff6672ccca0df81fdbedb2b0eb43b51"
+    },
+    {
+      "path": "../artifacts/runs/rejection_seed42/prototypes_original_argmax_metrics.json",
+      "sha256": "8026e8bd0358ebe8305efdd9f99c944a7ce0256b3c381c3744d1b0bf9af17a7f"
+    },
+    {
+      "path": "../artifacts/runs/rejection_seed42/prototypes_balanced_argmax_metrics.json",
+      "sha256": "52559b87a2003dad05b79eade8f05b7541fcd57eef84c23501ca3ae6714b2bfa"
+    },
+    {
+      "path": "../artifacts/runs/rejection_split43/heads_original_argmax_metrics.json",
+      "sha256": "6c96895012f1221415f47237a06717bd5af2267e826d76b42794b11d5679aecb"
+    },
+    {
+      "path": "../artifacts/runs/rejection_split43/heads_balanced_argmax_metrics.json",
+      "sha256": "76ec0da8c02ca5d088b2d47dc8dee50230c8505d4a1b3c0012fd765c77dc0470"
+    },
+    {
+      "path": "../artifacts/runs/rejection_split43/prototypes_original_argmax_metrics.json",
+      "sha256": "a6ff4dfb5da38e8e5ad229f8cbc09101bbc2450d940cb4aef6955863f3e6a667"
+    },
+    {
+      "path": "../artifacts/runs/rejection_split43/prototypes_balanced_argmax_metrics.json",
+      "sha256": "826f3be17e02bea1214b0c261b8a1d736f87fa11c7bba310742683a537e57712"
+    },
+    {
+      "path": "../artifacts/runs/clip_last_block_seed42/metrics.json",
+      "sha256": "28151dc0f37ddd7de151d9d5427895ba852e66b8de9186732fa5c5b365aa1f60"
+    },
+    {
+      "path": "../artifacts/runs/clip_last_block_seed42/run_metadata.json",
+      "sha256": "b7fc145aebc1fb7569bcbb26aa329f1a2aafdd9018afebbc8b9d015c1f5c1d6f"
+    },
+    {
+      "path": "../artifacts/runs/clip_last_block_balanced_seed42/metrics.json",
+      "sha256": "8c4f99ca5e12e56531a9fad3b1f0c46888d717bfa158a05152a3378328530a8c"
+    },
+    {
+      "path": "../artifacts/runs/clip_last_block_balanced_seed42/run_metadata.json",
+      "sha256": "877808ddd158ef2b8bbef74354d2a4295e89d576e8f364c6de25db57b3c78f8b"
+    },
+    {
+      "path": "../artifacts/runs/clip_last_block_conservative_seed42/metrics.json",
+      "sha256": "8c4f99ca5e12e56531a9fad3b1f0c46888d717bfa158a05152a3378328530a8c"
+    },
+    {
+      "path": "../artifacts/runs/clip_last_block_conservative_seed42/run_metadata.json",
+      "sha256": "eeb0edfbfb9a909204b2f05ef019c460ba1c37b970363642f2838d88d3289092"
+    },
+    {
+      "path": "../artifacts/runs/clip_last_block_split43/metrics.json",
+      "sha256": "3b2447db556a09e44bd64b0233b1e303fa54d6a05fc5ae0a890ae35ba458f6c4"
+    },
+    {
+      "path": "../artifacts/runs/clip_last_block_split43/run_metadata.json",
+      "sha256": "7ea326dd6e9beb0d3481a0cc6dfbb63fb9c2042a5255271a2edd8e6fcb7b8aad"
+    },
+    {
+      "path": "../artifacts/runs/clip_last_block_balanced_split43/metrics.json",
+      "sha256": "4fa33541ee77212dcffe58333dbc66dadbaeaaf4f3d176ba4b62f3f5df307d29"
+    },
+    {
+      "path": "../artifacts/runs/clip_last_block_balanced_split43/run_metadata.json",
+      "sha256": "777ab6a5bd6fbffff95207c950247fd8f8507066cd638fba398bb86b01d4d60c"
+    },
+    {
+      "path": "../artifacts/runs/clip_last_block_conservative_split43/metrics.json",
+      "sha256": "4575a07c5de5295a9e6704b6bb0e40beaeb2e7e022a0fc2cc655da9d0ea91ffb"
+    },
+    {
+      "path": "../artifacts/runs/clip_last_block_conservative_split43/run_metadata.json",
+      "sha256": "3ae22417119d38bad7e8914cc026ec5f47f71979624932180fe8f44754e0316f"
+    },
+    {
+      "path": "../artifacts/runs/superclass_seed42/bird/heads/metrics.json",
+      "sha256": "8831c98cf1e5c36e5091d1b4f3a47f2ffd9d4e71b40de1cb114d5ce28067034d"
+    },
+    {
+      "path": "../artifacts/runs/superclass_seed42/bird/prototypes/metrics.json",
+      "sha256": "c200415095a90056f90faf88a9cf5a8530da3946d8484f545b7eaf27735ed9ee"
+    },
+    {
+      "path": "../artifacts/runs/superclass_seed42/dog/heads/metrics.json",
+      "sha256": "c39ec463899bd367bc2ad600da2b2f5815bc22d4f18652c20d8a9e47a0723f5c"
+    },
+    {
+      "path": "../artifacts/runs/superclass_seed42/dog/prototypes/metrics.json",
+      "sha256": "7fa5d6c7c3fd6a30d6d2ec0d9ddfa10e4efd162b0ffa2fa08a6cb8934ce47c8e"
+    },
+    {
+      "path": "../artifacts/runs/superclass_seed42/reptile/heads/metrics.json",
+      "sha256": "e14ca3bb00a79f4a3c664d98ad4988428ba336dc67c72b4415fb3ab170f98836"
+    },
+    {
+      "path": "../artifacts/runs/superclass_seed42/reptile/prototypes/metrics.json",
+      "sha256": "a00aedfc22078b5e65fdf06a25b1298f724d915c74d30c8832f74dad658a6294"
+    }
+  ]
+}

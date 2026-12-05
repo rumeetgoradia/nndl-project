@@ -1,0 +1,9 @@
+{
+  "source": "https://media.neurips.cc/Conferences/NeurIPS2026/Formatting_Instructions_For_NeurIPS_2026.zip",
+  "archive_sha256": "82473931e3ef710fcd3f4a8cd4119b9de32e56825f90f9e5a6d55f2d01b817d9",
+  "style_sha256": "c3fc2894e83d2517ca18b66741d6c595986d97957dc08ec08bb2125a7ec4555a",
+  "retrieved": "2026-12-05",
+  "course_style_url": "https://www.cs.columbia.edu/~zemel/Class/NNDL/Projects/neurips2026.sty",
+  "course_style_response": "HTTP 401; exact equivalence to the course-hosted style is unverified",
+  "style_modified": false
+}

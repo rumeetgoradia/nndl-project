@@ -1,0 +1,112 @@
+[outputs]
+directory = "generated"
+subclass = "subclass.tex"
+finetuning = "finetuning.tex"
+superclass = "superclass.tex"
+provenance = "provenance.json"
+
+[[subclass]]
+name = "Heads, empirical"
+split = "42"
+metrics = "../artifacts/runs/rejection_seed42/heads_original_argmax_metrics.json"
+
+[[subclass]]
+name = "Heads, balanced"
+split = "42"
+metrics = "../artifacts/runs/rejection_seed42/heads_balanced_argmax_metrics.json"
+
+[[subclass]]
+name = "Prototypes, empirical"
+split = "42"
+metrics = "../artifacts/runs/rejection_seed42/prototypes_original_argmax_metrics.json"
+
+[[subclass]]
+name = "Prototypes, balanced"
+split = "42"
+metrics = "../artifacts/runs/rejection_seed42/prototypes_balanced_argmax_metrics.json"
+
+[[finetuning]]
+name = "Known-loss selection"
+split = "42"
+metrics = "../artifacts/runs/clip_last_block_seed42/metrics.json"
+metadata = "../artifacts/runs/clip_last_block_seed42/run_metadata.json"
+
+[[finetuning]]
+name = "Balanced selection"
+split = "42"
+metrics = "../artifacts/runs/clip_last_block_balanced_seed42/metrics.json"
+metadata = "../artifacts/runs/clip_last_block_balanced_seed42/run_metadata.json"
+
+[[finetuning]]
+name = "Smaller steps"
+split = "42"
+metrics = "../artifacts/runs/clip_last_block_conservative_seed42/metrics.json"
+metadata = "../artifacts/runs/clip_last_block_conservative_seed42/run_metadata.json"
+
+[[subclass]]
+name = "Heads, empirical"
+split = "43"
+metrics = "../artifacts/runs/rejection_split43/heads_original_argmax_metrics.json"
+
+[[subclass]]
+name = "Heads, balanced"
+split = "43"
+metrics = "../artifacts/runs/rejection_split43/heads_balanced_argmax_metrics.json"
+
+[[subclass]]
+name = "Prototypes, empirical"
+split = "43"
+metrics = "../artifacts/runs/rejection_split43/prototypes_original_argmax_metrics.json"
+
+[[subclass]]
+name = "Prototypes, balanced"
+split = "43"
+metrics = "../artifacts/runs/rejection_split43/prototypes_balanced_argmax_metrics.json"
+
+[[finetuning]]
+name = "Known-loss selection"
+split = "43"
+metrics = "../artifacts/runs/clip_last_block_split43/metrics.json"
+metadata = "../artifacts/runs/clip_last_block_split43/run_metadata.json"
+
+[[finetuning]]
+name = "Balanced selection"
+split = "43"
+metrics = "../artifacts/runs/clip_last_block_balanced_split43/metrics.json"
+metadata = "../artifacts/runs/clip_last_block_balanced_split43/run_metadata.json"
+
+[[finetuning]]
+name = "Smaller steps"
+split = "43"
+metrics = "../artifacts/runs/clip_last_block_conservative_split43/metrics.json"
+metadata = "../artifacts/runs/clip_last_block_conservative_split43/run_metadata.json"
+
+[[superclass]]
+name = "Heads"
+split = "bird"
+metrics = "../artifacts/runs/superclass_seed42/bird/heads/metrics.json"
+
+[[superclass]]
+name = "Prototypes"
+split = "bird"
+metrics = "../artifacts/runs/superclass_seed42/bird/prototypes/metrics.json"
+
+[[superclass]]
+name = "Heads"
+split = "dog"
+metrics = "../artifacts/runs/superclass_seed42/dog/heads/metrics.json"
+
+[[superclass]]
+name = "Prototypes"
+split = "dog"
+metrics = "../artifacts/runs/superclass_seed42/dog/prototypes/metrics.json"
+
+[[superclass]]
+name = "Heads"
+split = "reptile"
+metrics = "../artifacts/runs/superclass_seed42/reptile/heads/metrics.json"
+
+[[superclass]]
+name = "Prototypes"
+split = "reptile"
+metrics = "../artifacts/runs/superclass_seed42/reptile/prototypes/metrics.json"
