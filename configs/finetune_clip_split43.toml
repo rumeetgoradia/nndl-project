@@ -1,0 +1,16 @@
+[paths]
+baseline_config = "train_heads_split43.toml"
+output_directory = "../artifacts/runs/clip_last_block_split43"
+
+[finetuning]
+epochs = 10
+patience = 3
+batch_size = 32
+encoder_learning_rate = 0.00001
+head_learning_rate = 0.001
+weight_decay = 0.001
+target_novel_prior = 0.5
+
+[outputs]
+frozen_predictions = "frozen_predictions.json"
+frozen_metrics = "frozen_metrics.json"

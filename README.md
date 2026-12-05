@@ -564,12 +564,12 @@ our local results do not establish that without the same test/evaluation setup.
 | Algorithm box, model equations, or formal statement for full technical-quality marks | Methods implemented | Include model/rejection equations or an algorithm box in the report |
 | Final submission | Deadline in handout: December 14, 2026, 2 p.m. | Confirm prediction schema/filename mismatch; package code and report for submission |
 
-Separate proposal commitments still outstanding: ResNet-18 comparison, frozen
-versus partially fine-tuned encoders, final selection and retraining on all
-available training classes. Additional unfreezing and simulated-unknown training
+Separate proposal commitments still outstanding: ResNet-18 comparison, final
+selection and retraining on all available training classes. The first frozen
+versus partially fine-tuned CLIP comparison is now implemented (see below). Additional unfreezing and simulated-unknown training
 were optional. Stop expanding the rejection search now; prioritize superclass
 coverage (now evaluated locally), the encoder comparison, and the report. The
-proposal's central frozen-versus-fine-tuned comparison remains untested. No claim of beating the course
+initial fine-tuning results remain exploratory. No claim of beating the course
 baseline or completing all deliverables is warranted yet.
 
 ## Next milestones
@@ -579,7 +579,7 @@ baseline or completing all deliverables is warranted yet.
 3. Completed: shared local probability evaluation; official submission schema pending.
 4. Completed first frozen CLIP linear-head run; obtain the supplied CLIP baseline for comparison.
 5. Frozen CLIP confidence/prototype and superclass rejection comparisons completed.
-   Next: ResNet-18 and partial fine-tuning.
+   Final-block fine-tuning is implemented; next: ResNet-18 and consolidate encoder comparisons.
 6. Repeat main comparisons, analyze failures, and prepare the report and reproducible code.
 
 Do not select thresholds on final evaluation classes or use leaderboard results
@@ -597,3 +597,91 @@ training, not necessarily absent from pretraining.
 The final deliverables are a 4–6 page NeurIPS-style PDF plus references,
 reproducible code, and explicit team contributions. The handout gives the final
 deadline as December 14, 2026 at 2 p.m.
+
+
+## CLIP final-block fine-tuning
+
+```sh
+uv sync --extra ml --locked
+uv run --extra ml --locked nndl-finetune --config configs/finetune_clip.toml
+```
+
+This starts from the existing, verified frozen-head checkpoint and pinned CLIP
+weights. The final vision transformer block (7,087,872 parameters) and both
+classifier heads are trainable; the other 11 blocks, layer norms outside the
+block, and visual projection remain frozen. Features are unit-normalized as in
+the original baseline. There is no random image augmentation in this first
+comparison. It is a warm-start comparison, not training both models from scratch.
+
+Paths and output names come from configuration; the baseline configuration supplies
+split paths, label IDs, seed, automatic device selection, loss weights, and
+calibration optimizer settings. The fine-tuning configuration sets the new output
+directory, encoder/head learning rates, batch size, epoch limit, patience, and
+assumed novel prior. Pretrained weights must already exist in the configured
+Hugging Face cache; training performs no model downloads.
+
+To avoid repeating frozen computation, prefix tokens are computed once per
+partition and held in CPU memory (about 0.9 GiB across this split).
+Only minibatches move to the selected CUDA/MPS/CPU device. This shortcut is valid
+because prefix weights and preprocessing never change; a test checks equivalence
+to the full encoder and verifies only the final block changes during optimization.
+These tokens are temporary and never reused as a fine-tuned feature cache.
+
+Checkpoint selection uses the same known-label validation loss as the frozen
+baseline. Epoch zero is a candidate: if fine-tuning never improves validation loss,
+the frozen model is retained. Both frozen and fine-tuned models fit their own
+max-softmax novelty mapping using the same validation partition and configured
+50% assumed novel prior. Neither threshold nor learning rate is chosen using
+evaluation results. Evaluation labels are first loaded after checkpoint selection
+and both mappings are fixed. These previously inspected splits remain exploratory.
+
+The run saves a full CPU encoder checkpoint plus classifier heads, label order,
+novelty parameters, training history, provenance, and frozen/fine-tuned evaluation
+predictions and metrics. The closed-set fine-tuned report is also saved. Superclass
+novelty is disabled in this subclass-only comparison. Outputs are published as a
+new directory atomically; existing runs are never overwritten.
+
+
+### First fine-tuning results (December 5)
+
+Both experiments ran locally on MPS, with the same settings across splits.
+All percentages below are evaluation results; model selection used validation
+only. Each frozen counterpart is recalibrated using the identical 50% assumed
+novel prior, matching the earlier balanced-argmax rejection baseline.
+
+| Class split | Encoder | Familiar subclass accuracy | Unfamiliar subclass detection | Mean of those two | Subclass cross-entropy |
+|---|---|---:|---:|---:|---:|
+| 42 | Frozen | 80.73% | 62.11% | 71.42% | 0.6550 |
+| 42 | Last block fine-tuned | 85.68% | 53.11% | 69.39% | 0.6582 |
+| 43 | Frozen | 82.02% | 76.79% | 79.41% | 0.4982 |
+| 43 | Last block fine-tuned | 88.42% | 61.89% | 75.16% | 0.5647 |
+
+Validation selected fine-tuning epoch 1 on split 42 and epoch 3 on split 43;
+patience stopped training after epochs 4 and 6, respectively. Fine-tuning improves
+familiar-class recognition but worsens unfamiliar-class detection on both splits.
+Mean known/novel accuracy across the two splits falls from 75.41% to 72.28%,
+and subclass cross-entropy worsens on both. This first fine-tuning recipe does not
+improve the overall trade-off, so it does not replace the frozen baseline.
+
+Superclass accuracy remains 99.86% on both fine-tuned evaluations. Independent
+heads produce one hierarchy violation on split 42 and zero on split 43 (frozen:
+zero on both). Without novelty rejection, familiar subclass accuracy is 95.57%
+and 95.32%, respectively; unknown subclass probability is then zero, so the large
+closed-set cross-entropies use the evaluator's documented epsilon clamp.
+
+The current checkpoint criterion optimizes known-label validation loss rather
+than novelty detection. A useful next comparison is to predefine a validation
+criterion that considers both recognition and rejection, keeping evaluation
+labels out of checkpoint/threshold selection. Do not choose a recipe by these
+already inspected evaluation scores. ResNet-18 remains a separate proposal task.
+
+All six saved prediction/report pairs reproduce exactly. CPU checkpoint reloads
+are checked against saved MPS predictions, and encoder changes are checked to be
+confined to the final block. The offline tiny-model integration test covers the
+whole run, including output protection and checkpoint loading; separate tests
+verify prefix equivalence, parameter freezing, and restoring epoch zero when
+validation does not improve. The full suite currently passes 57 tests.
+
+Detailed ignored artifacts: `artifacts/runs/clip_last_block_seed42/` and
+`artifacts/runs/clip_last_block_split43/`. The tracked configurations and this
+table preserve the experiment recipe and aggregate results.
