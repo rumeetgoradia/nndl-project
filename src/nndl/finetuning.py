@@ -14,7 +14,7 @@ from PIL import Image
 
 from nndl.evaluation import evaluate_predictions
 from nndl.features import load_feature_config, verified_rows
-from nndl.novelty import fit_score_calibrator
+from nndl.novelty import calibrated_probabilities, fit_score_calibrator
 from nndl.runtime import select_device
 from nndl.tables import read_csv
 from nndl.training import LEVELS, REQUIRED, prediction_payload, validate_partitions
@@ -34,8 +34,11 @@ def load_config(path):
         "finetuning": {"epochs", "patience", "batch_size", "encoder_learning_rate", "head_learning_rate", "weight_decay", "target_novel_prior"},
         "outputs": {"frozen_predictions", "frozen_metrics"},
     }
-    if set(config) != set(schema) or any(not isinstance(config[k], dict) or set(config[k]) != v for k, v in schema.items()):
+    if set(config) not in (set(schema), set(schema) | {"selection"}) or any(not isinstance(config[k], dict) or set(config[k]) != v for k, v in schema.items()):
         raise ValueError("Configuration must match configs/finetune_clip.toml.")
+    selection = config.get("selection", {"criterion": "known_loss"})
+    if not isinstance(selection, dict) or set(selection) != {"criterion"} or selection["criterion"] not in {"known_loss", "balanced_accuracy"}:
+        raise ValueError("selection.criterion must be known_loss or balanced_accuracy.")
     if any(not isinstance(v, str) or not v.strip() for v in config["paths"].values()):
         raise ValueError("Paths must be nonempty strings.")
     paths = {k: (path.parent / Path(v).expanduser()).resolve() for k, v in config["paths"].items()}
@@ -59,6 +62,7 @@ def load_config(path):
         raise ValueError("Output filenames must be simple and distinct.")
     if not features.normalize:
         raise ValueError("This comparison requires normalized CLIP features.")
+    settings["selection_criterion"] = selection["criterion"]
     return paths, settings, names, base, features
 
 
@@ -120,7 +124,28 @@ def cpu_state(module):
     return {k: v.detach().cpu().clone() for k, v in module.state_dict().items()}
 
 
-def fit(model, heads, tokens, rows, calibration_tokens, calibration_rows, orders, novel, settings, base_settings, device):
+def balanced_validation_stats(probs, rows, order, novel_id, calibration_settings, target_prior):
+    """Equal weight for known-label accuracy and unknown rejection, using validation only."""
+    import torch
+    flags = torch.tensor([r["target_subclass_index"] == novel_id for r in rows], device=probs.device)
+    calibration = fit_score_calibrator(1-probs.max(1).values, flags, **calibration_settings,
+        target_novel_prior=target_prior, method="monotone_logistic_max_softmax")
+    predicted = calibrated_probabilities(probs, calibration).argmax(1)
+    label_map = {label: i for i, label in enumerate(order)}
+    targets = torch.tensor([label_map[r["target_subclass_index"]] for r in rows if r["target_subclass_index"] != novel_id], device=probs.device)
+    known = (predicted[~flags] == targets).float().mean().item()
+    novel = (predicted[flags] == len(order)).float().mean().item()
+    return {"known_subclass_accuracy": known, "novel_subclass_detection": novel, "balanced_accuracy": (known+novel)/2}
+
+
+def selection_key(stats, criterion):
+    """Minimize; loss breaks balanced-accuracy ties without consulting evaluation."""
+    if criterion == "balanced_accuracy":
+        return (-stats["balanced_accuracy"], stats["known_calibration_loss"])
+    return (stats["known_calibration_loss"],)
+
+
+def fit(model, heads, tokens, rows, calibration_tokens, calibration_rows, orders, novel, settings, base_settings, device, calibration_settings=None):
     import torch
     from torch.nn import functional as F
     maps = {level: {label: i for i, label in enumerate(orders[level])} for level in LEVELS}
@@ -130,9 +155,19 @@ def fit(model, heads, tokens, rows, calibration_tokens, calibration_rows, orders
     if any(not len(v) for v in cal_y.values()):
         raise ValueError("Each level needs known calibration examples.")
 
-    def calibration_loss():
+    criterion = settings.get("selection_criterion", "known_loss")
+    if criterion == "balanced_accuracy" and calibration_settings is None:
+        raise ValueError("Balanced selection requires calibration optimizer settings.")
+
+    def validation_stats():
         probs = probabilities(model, heads, calibration_tokens, device, settings["batch_size"])
-        return sum(base_settings[f"{level}_loss_weight"] * F.nll_loss(probs[level][masks[level]].clamp_min(1e-12).log(), cal_y[level]).item() for level in LEVELS)
+        loss = sum(base_settings[f"{level}_loss_weight"] * F.nll_loss(probs[level][masks[level]].clamp_min(1e-12).log(), cal_y[level]).item() for level in LEVELS)
+        if not math.isfinite(loss):
+            raise ValueError("Nonfinite calibration loss.")
+        stats = {"known_calibration_loss": loss}
+        if criterion == "balanced_accuracy":
+            stats.update(balanced_validation_stats(probs["subclass"], calibration_rows, orders["subclass"], novel["subclass"], calibration_settings, settings["target_novel_prior"]))
+        return stats
 
     block = model.vision_model.encoder.layers[-1]
     optimizer = torch.optim.AdamW([
@@ -140,10 +175,11 @@ def fit(model, heads, tokens, rows, calibration_tokens, calibration_rows, orders
         {"params": heads.parameters(), "lr": settings["head_learning_rate"]},
     ], weight_decay=settings["weight_decay"])
     generator = torch.Generator().manual_seed(base_settings["seed"])
-    best_loss, best_epoch, stale = calibration_loss(), 0, 0
+    initial = validation_stats()
+    best_key, best_epoch, stale = selection_key(initial, criterion), 0, 0
     best_block, best_heads = cpu_state(block), cpu_state(heads)
-    history = [{"epoch": 0, "known_calibration_loss": best_loss}]
-    print(f"Frozen starting checkpoint: calibration loss={best_loss:.4f}", flush=True)
+    history = [{"epoch": 0, **initial}]
+    print(f"Frozen starting checkpoint: {initial}; selection={criterion}", flush=True)
     for epoch in range(1, settings["epochs"] + 1):
         start = time.monotonic()
         block.train()
@@ -158,13 +194,12 @@ def fit(model, heads, tokens, rows, calibration_tokens, calibration_rows, orders
             loss.backward()
             optimizer.step()
             total += loss.item() * len(indices)
-        value = calibration_loss()
-        if not math.isfinite(value):
-            raise ValueError("Nonfinite calibration loss.")
-        history.append({"epoch": epoch, "training_loss": total / len(tokens), "known_calibration_loss": value, "seconds": time.monotonic() - start})
-        print(f"Epoch {epoch}: train={total/len(tokens):.4f}; calibration={value:.4f}; {time.monotonic()-start:.0f}s", flush=True)
-        if value < best_loss:
-            best_loss, best_epoch, stale = value, epoch, 0
+        stats = validation_stats()
+        key = selection_key(stats, criterion)
+        history.append({"epoch": epoch, "training_loss": total / len(tokens), **stats, "seconds": time.monotonic() - start})
+        print(f"Epoch {epoch}: train={total/len(tokens):.4f}; validation={stats}; {time.monotonic()-start:.0f}s", flush=True)
+        if key < best_key:
+            best_key, best_epoch, stale = key, epoch, 0
             best_block, best_heads = cpu_state(block), cpu_state(heads)
         else:
             stale += 1
@@ -223,7 +258,7 @@ def run(config_path):
         return fit_score_calibrator(1-probs["subclass"].max(1).values, flags, **base.calibration, target_novel_prior=settings["target_novel_prior"], method="monotone_logistic_max_softmax")
 
     frozen_cal = calibrate(probabilities(model, heads, tokens["calibration"], device, settings["batch_size"]))
-    history, best_epoch = fit(model, heads, tokens["train"], groups["train"], tokens["calibration"], groups["calibration"], orders, novel, settings, base.training, device)
+    history, best_epoch = fit(model, heads, tokens["train"], groups["train"], tokens["calibration"], groups["calibration"], orders, novel, settings, base.training, device, calibration_settings=base.calibration)
     novelty = calibrate(probabilities(model, heads, tokens["calibration"], device, settings["batch_size"]))
     # Keep evaluation labels unavailable until checkpoint and both calibrators are fixed.
     groups["evaluation"] = read_csv(base.paths["evaluation"], REQUIRED)

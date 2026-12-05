@@ -26,6 +26,17 @@ class ConfigurationTests(unittest.TestCase):
                 config.write_text(text.replace(old, new))
                 with self.assertRaises(ValueError):
                     load_config(config)
+            config.write_text(text+'\n[selection]\ncriterion = "evaluation_accuracy"\n')
+            with self.assertRaisesRegex(ValueError, 'selection.criterion'):
+                load_config(config)
+
+    def test_selection_prioritizes_balance_and_breaks_ties_by_known_loss(self):
+        from nndl.finetuning import selection_key
+        better_loss = dict(known_calibration_loss=0.1, balanced_accuracy=0.6)
+        better_balance = dict(known_calibration_loss=0.2, balanced_accuracy=0.8)
+        self.assertLess(selection_key(better_balance, 'balanced_accuracy'), selection_key(better_loss, 'balanced_accuracy'))
+        self.assertLess(selection_key(better_loss, 'known_loss'), selection_key(better_balance, 'known_loss'))
+        self.assertLess(selection_key(dict(known_calibration_loss=0.1, balanced_accuracy=0.8), 'balanced_accuracy'), selection_key(better_balance, 'balanced_accuracy'))
 
 
 @unittest.skipUnless(ML_AVAILABLE, "Install ml dependencies")
@@ -137,6 +148,27 @@ class LastBlockTests(unittest.TestCase):
             self.assertEqual(json.loads((base / 'fine/metrics.json').read_text()), report)
             with self.assertRaisesRegex(ValueError, 'already exists'):
                 run(fine_path)
+            balanced_path = base / 'balanced.toml'
+            balanced_path.write_text(fine_path.read_text().replace('"fine"', '"balanced"')+'\n[selection]\ncriterion = "balanced_accuracy"\n')
+            with patch('transformers.CLIPVisionModelWithProjection.from_pretrained', return_value=self.make_model()), patch('transformers.CLIPImageProcessor.from_pretrained', return_value=processor):
+                balanced_report = run(balanced_path)
+            history = json.loads((base / 'balanced/history.json').read_text())
+            chosen = torch.load(base / 'balanced/heads.pt', weights_only=True)['best_epoch']
+            self.assertEqual(chosen, min(history, key=lambda r: (-r['balanced_accuracy'], r['known_calibration_loss']))['epoch'])
+            self.assertEqual(balanced_report['subclass']['novel']['count'], 1)
+
+    def test_balanced_validation_scores_known_classification_and_novel_rejection_equally(self):
+        import torch
+        from nndl.finetuning import balanced_validation_stats
+        # Three known examples (two correctly classified) and one rejected novel.
+        probs = torch.tensor([[0.99, 0.01], [0.01, 0.99], [0.99, 0.01], [0.50, 0.50]])
+        rows = [{'target_subclass_index': label} for label in ['0', '1', '1', '87']]
+        stats = balanced_validation_stats(probs, rows, ['0', '1'], '87', dict(steps=200, learning_rate=0.05, weight_decay=0.0001), 0.5)
+        self.assertAlmostEqual(stats['known_subclass_accuracy'], 2/3, places=6)
+        self.assertEqual(stats['novel_subclass_detection'], 1)
+        self.assertAlmostEqual(stats['balanced_accuracy'], 5/6, places=6)
+        with self.assertRaisesRegex(ValueError, 'both known and novel'):
+            balanced_validation_stats(probs[:3], rows[:3], ['0', '1'], '87', dict(steps=1, learning_rate=0.05, weight_decay=0.0001), 0.5)
 
     def test_epoch_zero_restores_original_weights_when_validation_does_not_improve(self):
         import torch

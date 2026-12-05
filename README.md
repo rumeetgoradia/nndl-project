@@ -685,3 +685,56 @@ validation does not improve. The full suite currently passes 57 tests.
 Detailed ignored artifacts: `artifacts/runs/clip_last_block_seed42/` and
 `artifacts/runs/clip_last_block_split43/`. The tracked configurations and this
 table preserve the experiment recipe and aggregate results.
+
+
+### Validation selection for recognition and rejection
+
+The follow-up keeps the training settings and frozen starting checkpoints fixed,
+but selects checkpoints by the mean of known subclass classification accuracy and
+novel subclass rejection on validation. Each candidate, including frozen epoch
+zero, gets its own max-softmax calibrator fit with the same configured 50% assumed
+novel prior. Accuracy uses probability argmax, matching the saved prediction
+format; this experiment does not introduce a separate hard cutoff.
+
+```sh
+uv run --extra ml --locked nndl-finetune --config configs/finetune_clip_balanced.toml
+uv run --extra ml --locked nndl-finetune --config configs/finetune_clip_balanced_split43.toml
+```
+
+The optional `[selection]` section accepts `criterion = "balanced_accuracy"` or
+`"known_loss"` (the default, preserving the initial configurations). Balanced
+accuracy ties are broken by lower known-label validation loss; exact ties keep the
+earlier checkpoint. Patience uses this same ordering. Evaluation split targets
+are not loaded until selection and both final novelty calibrators are fixed.
+History records each candidate's validation recognition, rejection, and loss.
+
+Reusing validation to fit calibration and select a checkpoint can be optimistic;
+these two previously inspected evaluation splits remain exploratory. This changes
+only the CLIP fine-tuning runner and adds distinct run configurations/directories.
+The frozen-feature and classifier pipeline used for the ResNet-18 baseline is
+unchanged.
+
+
+Both balanced-selection runs chose **epoch zero**, retaining frozen CLIP. The
+validation scores below are the average of known subclass accuracy and novel
+subclass detection, in percent; these are not evaluation scores.
+
+| Class split | Frozen epoch 0 | Fine-tuned epoch 1 | Epoch 2 | Epoch 3 | Selected |
+|---|---:|---:|---:|---:|---|
+| 42 | 76.89 | 74.93 | 74.31 | 73.12 | Frozen |
+| 43 | 69.27 | 68.46 | 67.93 | 66.86 | Frozen |
+
+Patience stopped both runs after three non-improving epochs. Because epoch zero
+was selected, final evaluation predictions exactly match their frozen counterparts:
+known/novel accuracies 80.73%/62.11% on split 42 and 82.02%/76.79% on split 43.
+Selection did not use those evaluation scores. The original loss-based comparison
+and this selection experiment therefore support retaining the frozen model under
+this particular training recipe. They do not show that every fine-tuning recipe
+will fail or that this holds for other datasets.
+
+All six new prediction/report pairs reproduce exactly. Loaded checkpoints retain
+the original frozen encoder and head weights when epoch zero wins. The 59-test
+suite covers the new selection rule, tie handling, accuracy weighting, invalid
+configuration, and complete offline runs under both selection criteria. New run
+artifacts live in `artifacts/runs/clip_last_block_balanced_seed42/` and
+`artifacts/runs/clip_last_block_balanced_split43/`, separate from earlier runs.
