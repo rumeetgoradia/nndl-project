@@ -10,9 +10,8 @@ The data audit, two subclass novelty splits, three superclass novelty folds,
 and frozen CLIP head/prototype comparisons are complete. Final-block fine-tuning
 and two validation-selection recipes did not establish an improvement over frozen
 CLIP. The latest conservative recipe is documented below. The frozen ResNet-18
-heads have local results on both subclass splits with empirical-prior calibration.
-The matched equal-prior comparison is pending. A working report is in
-`report/draft.tex`.
+heads have local results on both subclass splits with empirical- and equal-prior
+calibration. A working report is in `report/draft.tex`.
 
 Dataset link from the competition handout:
 <https://drive.google.com/drive/folders/1pu04H7-4pCamLKD3MyeybogXIZ2uZcgx?usp=sharing>
@@ -343,11 +342,43 @@ novelty probabilities.
 
 On split 43, the heads correctly classified 386 of 406 familiar images before
 rejection. The fitted rule then assigned `novel` to all 1,453 evaluation images,
-the same outcome as the frozen CLIP heads on this split. This motivates testing
-the same equal-prior calibration on the saved ResNet-18 heads.
+the same outcome as the frozen CLIP heads on this split.
 
 The local run outputs are in `artifacts/runs/resnet18_frozen_seed42/` and
 `artifacts/runs/resnet18_frozen_split43/`.
+
+### Equal-prior calibration for frozen ResNet-18
+
+The shared rejection runner takes both heads and prototypes as inputs. Build the
+class-mean prototypes, then run the same sweep used for CLIP.
+
+```sh
+uv run --extra ml --locked nndl-prototypes --config configs/prototypes_resnet18.toml
+uv run --extra ml --locked nndl-prototypes --config configs/prototypes_resnet18_split43.toml
+uv run --extra ml --locked nndl-rejection --config configs/rejection_resnet18.toml
+uv run --extra ml --locked nndl-rejection --config configs/rejection_resnet18_split43.toml
+```
+
+The table uses `heads/balanced_argmax` for both encoders. This policy gives
+familiar and novel subclasses equal total weight on the calibration split and
+uses the highest final probability as the prediction. The trained heads are
+reused unchanged. Mean gives equal weight to familiar accuracy and novel detection.
+
+| Split | Frozen encoder | Familiar subclass accuracy | Novel subclass detection | Mean | Subclass cross-entropy |
+|---|---|---:|---:|---:|---:|
+| 42 | CLIP | 80.73% | 62.11% | 71.42% | 0.6550 |
+| 42 | ResNet-18 | 78.39% | 67.08% | 72.73% | 0.6167 |
+| 43 | CLIP | 82.02% | 76.79% | 79.41% | 0.4982 |
+| 43 | ResNet-18 | 78.08% | 70.30% | 74.19% | 0.5756 |
+
+For ResNet-18, equal-prior calibration improves mean accuracy on both splits and
+raises cross-entropy on both. It recovers 317 correct familiar predictions on
+split 43, where the empirical-prior rule rejected every image. The encoder ranking
+by mean accuracy flips between splits. These are exploratory comparisons on the
+same previously inspected splits.
+
+The local sweep outputs are in `artifacts/runs/resnet18_rejection_seed42/` and
+`artifacts/runs/resnet18_rejection_split43/`.
 
 ## Hierarchical mean prototypes
 
@@ -859,8 +890,7 @@ Confirm equivalence to the course-hosted style before final submission.
 
 Immediate remaining tasks:
 
-1. Complete the matched equal-prior ResNet-18 comparison and integrate both
-   calibration results into the report.
+1. Integrate the ResNet-18 baseline and equal-prior comparison into the report.
 2. Obtain the official CLIP baseline implementation and leaderboard instructions.
 3. Clarify the 1,197 example filenames absent from the test archive, output ordering,
    class/probability columns, and whether hard labels accompany probabilities.

@@ -1,0 +1,34 @@
+# Match CLIP prototype settings on class split 42.
+[paths]
+features_config = "features_resnet18.toml"
+train = "../data/splits/subclass_seed42/train.csv"
+calibration = "../data/splits/subclass_seed42/calibration.csv"
+evaluation = "../data/splits/subclass_seed42/evaluation.csv"
+output_directory = "../artifacts/runs/resnet18_prototypes_seed42"
+
+[inference]
+device = "auto"
+batch_size = 256
+
+[temperature]
+candidates = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0]
+epsilon = 1e-12
+
+[calibration]
+steps = 500
+learning_rate = 0.05
+weight_decay = 0.0001
+
+[labels]
+novel_superclass_index = "3"
+novel_subclass_index = "87"
+
+[outputs]
+checkpoint = "prototypes.pt"
+temperature_search = "temperature_search.json"
+calibration = "calibration.json"
+predictions = "predictions.json"
+metrics = "metrics.json"
+closed_predictions = "closed_predictions.json"
+closed_metrics = "closed_metrics.json"
+metadata = "run_metadata.json"
