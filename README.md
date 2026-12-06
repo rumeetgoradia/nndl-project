@@ -9,9 +9,10 @@ prototypes change that trade-off?
 The data audit, two subclass novelty splits, three superclass novelty folds,
 and frozen CLIP head/prototype comparisons are complete. Final-block fine-tuning
 and two validation-selection recipes did not establish an improvement over frozen
-CLIP. The latest conservative recipe is documented below. Emma's ResNet-18 baseline
-remains a separate pending comparison. A working report is in `report/draft.tex`;
-it does not yet represent a completed course submission.
+CLIP. The latest conservative recipe is documented below. The frozen ResNet-18
+heads have local results on both subclass splits with empirical-prior calibration.
+The matched equal-prior comparison is pending. A working report is in
+`report/draft.tex`.
 
 Dataset link from the competition handout:
 <https://drive.google.com/drive/folders/1pu04H7-4pCamLKD3MyeybogXIZ2uZcgx?usp=sharing>
@@ -322,6 +323,31 @@ but sacrifices substantial known-class accuracy. These are local, single-seed
 results and are not directly comparable with the competition leaderboard.
 Raw predictions, metrics, checkpoint, history, and provenance are under
 `artifacts/runs/clip_frozen_seed42/` and remain ignored by Git.
+
+### Frozen ResNet-18 baseline
+
+```sh
+uv run --extra ml --locked nndl-train-heads --config configs/train_heads_resnet18.toml
+uv run --extra ml --locked nndl-train-heads --config configs/train_heads_resnet18_split43.toml
+```
+
+Both MPS runs use the same class splits, head settings, training seed (42), and
+empirical-prior calibration procedure as the frozen CLIP heads. "Before rejection"
+uses the highest-scoring familiar subclass. The other columns use the fitted
+novelty probabilities.
+
+| Class split | Familiar accuracy before rejection | Familiar accuracy after rejection | Novel subclass detection | Subclass cross-entropy |
+|---|---:|---:|---:|---:|
+| 42 | 94.53% | 52.86% | 86.41% | 0.5291 |
+| 43 | 95.07% | 0.00% | 100.00% | 0.5218 |
+
+On split 43, the heads correctly classified 386 of 406 familiar images before
+rejection. The fitted rule then assigned `novel` to all 1,453 evaluation images,
+the same outcome as the frozen CLIP heads on this split. This motivates testing
+the same equal-prior calibration on the saved ResNet-18 heads.
+
+The local run outputs are in `artifacts/runs/resnet18_frozen_seed42/` and
+`artifacts/runs/resnet18_frozen_split43/`.
 
 ## Hierarchical mean prototypes
 
@@ -833,7 +859,8 @@ Confirm equivalence to the course-hosted style before final submission.
 
 Immediate remaining tasks:
 
-1. Integrate Emma's frozen ResNet-18 comparison on the same splits.
+1. Complete the matched equal-prior ResNet-18 comparison and integrate both
+   calibration results into the report.
 2. Obtain the official CLIP baseline implementation and leaderboard instructions.
 3. Clarify the 1,197 example filenames absent from the test archive, output ordering,
    class/probability columns, and whether hard labels accompany probabilities.
