@@ -1,0 +1,19 @@
+[paths]
+manifest = "../artifacts/audit/manifest.csv"
+image_root = "../data/raw/train_images"
+output_directory = "../artifacts/features/resnet18"
+model_cache = "../checkpoints/torchvision"
+
+[model]
+name = "resnet18"
+revision = "IMAGENET1K_V1"
+
+[inference]
+device = "auto"
+batch_size = 32
+normalize = true
+local_files_only = false
+
+[outputs]
+features = "features.npz"
+metadata = "metadata.json"

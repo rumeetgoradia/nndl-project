@@ -1,6 +1,9 @@
-"""Cache frozen CLIP image features with audited paths and reproducible provenance."""
+"""Cache frozen image features with audited paths and reproducible provenance."""
+
+from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 import hashlib
 from importlib.metadata import version
@@ -9,11 +12,26 @@ from pathlib import Path
 import re
 import tempfile
 import tomllib
+from typing import TYPE_CHECKING
+from urllib.parse import urlparse
 
 from PIL import Image
 
 from nndl.runtime import select_device
 from nndl.tables import read_csv
+
+if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
+    from torch import Tensor, device as Device
+    from torch.fx import GraphModule
+    from torch.nn import Module
+    from torchvision.transforms._presets import ImageClassification
+    from transformers import CLIPImageProcessor, CLIPVisionModelWithProjection
+
+
+RESNET18_WEIGHTS: str = "IMAGENET1K_V1"
+RESNET18_SHA256: str = "f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec"
 
 
 @dataclass(frozen=True)
@@ -31,10 +49,13 @@ class FeatureConfig:
     features_name: str
     metadata_name: str
 
-    def validate(self):
+    def validate(self) -> None:
         if not isinstance(self.model_name, str) or not self.model_name.strip():
             raise ValueError("Model name must be a nonempty string.")
-        if not isinstance(self.revision, str) or not re.fullmatch(r"[0-9a-f]{40}", self.revision):
+        if self.model_name == "resnet18":
+            if self.revision != RESNET18_WEIGHTS:
+                raise ValueError(f"ResNet-18 revision must be {RESNET18_WEIGHTS}.")
+        elif not isinstance(self.revision, str) or not re.fullmatch(r"[0-9a-f]{40}", self.revision):
             raise ValueError("Pin the model revision to an immutable 40-character commit SHA.")
         if self.device not in {"auto", "cuda", "mps", "cpu"}:
             raise ValueError("device must be auto, cuda, mps, or cpu.")
@@ -77,7 +98,7 @@ def load_feature_config(path: Path) -> FeatureConfig:
     return config
 
 
-def verified_rows(config: FeatureConfig, limit: int = 0) -> list[dict]:
+def verified_rows(config: FeatureConfig, limit: int = 0) -> list[dict[str, str]]:
     """Check current file hashes so modified images cannot reuse a stale audit."""
     if type(limit) is not int or limit < 0:
         raise ValueError("limit must be a nonnegative integer; 0 means all images.")
@@ -97,22 +118,77 @@ def verified_rows(config: FeatureConfig, limit: int = 0) -> list[dict]:
     return rows
 
 
-def encode_batches(rows, image_root, model, processor, device, batch_size, normalize):
+def load_resnet18(config: FeatureConfig) -> tuple[GraphModule, ImageClassification, dict[str, object]]:
+    import torch
+    from torchvision.models import ResNet18_Weights, resnet18
+    from torchvision.models.feature_extraction import create_feature_extractor
+
+    weights = ResNet18_Weights[config.revision]
+    checkpoint = config.model_cache / Path(urlparse(weights.url).path).name
+    if not checkpoint.is_file():
+        if config.local_files_only:
+            raise FileNotFoundError(f"ResNet-18 checkpoint is missing: {checkpoint}")
+        checkpoint.parent.mkdir(parents=True, exist_ok=True)
+        torch.hub.download_url_to_file(weights.url, str(checkpoint), hash_prefix=RESNET18_SHA256)
+    # Verify cached weights as well as fresh downloads.
+    with checkpoint.open("rb") as source:
+        if hashlib.file_digest(source, "sha256").hexdigest() != RESNET18_SHA256:
+            raise ValueError(f"ResNet-18 checkpoint checksum mismatch: {checkpoint}")
+
+    model = resnet18(weights=None)
+    model.load_state_dict(torch.load(checkpoint, map_location="cpu", weights_only=True))
+    # The flatten node returns the 512 pooled features before the classifier.
+    encoder = create_feature_extractor(model, return_nodes={"flatten": "embedding"})
+    processor: ImageClassification = weights.transforms()
+    preprocessing: dict[str, object] = {
+        "resize_size": processor.resize_size,
+        "crop_size": processor.crop_size,
+        "mean": processor.mean,
+        "std": processor.std,
+        "antialias": processor.antialias,
+        "interpolation": processor.interpolation.value,
+    }
+    return encoder, processor, preprocessing
+
+
+def encode_batches(
+    rows: list[dict[str, str]],
+    image_root: Path,
+    model: CLIPVisionModelWithProjection,
+    processor: CLIPImageProcessor,
+    device: Device,
+    batch_size: int,
+    normalize: bool,
+) -> NDArray[np.float32]:
+    def encode(images: list[Image.Image]) -> Tensor:
+        batch = processor(images=images, return_tensors="pt").to(device)
+        return model(**batch).image_embeds
+
+    return _encode_batches(rows, image_root, model, encode, device, batch_size, normalize)
+
+
+def _encode_batches(
+    rows: list[dict[str, str]],
+    image_root: Path,
+    model: Module,
+    encode: Callable[[list[Image.Image]], Tensor],
+    device: Device,
+    batch_size: int,
+    normalize: bool,
+) -> NDArray[np.float32]:
     """All model work uses the single device passed by the caller; storage is CPU float32."""
     import numpy as np
     import torch
 
     model.to(device).eval().requires_grad_(False)
-    outputs = []
+    outputs: list[NDArray[np.float32]] = []
     with torch.inference_mode():
         for offset in range(0, len(rows), batch_size):
             images = []
             for row in rows[offset:offset + batch_size]:
                 with Image.open(image_root / row["path"]) as image:
                     images.append(image.convert("RGB"))
-            batch = processor(images=images, return_tensors="pt")
-            batch = {key: value.to(device) for key, value in batch.items()}
-            features = model(**batch).image_embeds.float()
+            features = encode(images).float()
             if features.ndim != 2 or features.shape[0] != len(images) or not torch.isfinite(features).all():
                 raise ValueError("Encoder produced invalid feature dimensions or nonfinite values.")
             if normalize:
@@ -148,20 +224,23 @@ def load_feature_cache(directory: Path, features_name="features.npz", metadata_n
     return matrix, paths, metadata
 
 
-def extract_features(config: FeatureConfig, limit: int = 0) -> dict:
+def extract_features(config: FeatureConfig, limit: int = 0) -> dict[str, object]:
     import numpy as np
-    from transformers import CLIPImageProcessor, CLIPVisionModelWithProjection
 
     config.validate()
+    is_resnet = config.model_name == "resnet18"
+    encoder_package = "torchvision" if is_resnet else "transformers"
     rows = verified_rows(config, limit)
     paths = [row["path"] for row in rows]
-    identity = {
+    identity: dict[str, object] = {
         "model": config.model_name, "revision": config.revision, "normalize": config.normalize,
         "manifest_sha256": hashlib.sha256(config.manifest.read_bytes()).hexdigest(),
         "selected_paths_sha256": hashlib.sha256(json.dumps(paths).encode()).hexdigest(),
         "image_count": len(rows), "dtype": "float32",
-        "versions": {package: version(package) for package in ["torch", "transformers", "numpy", "Pillow"]},
+        "versions": {package: version(package) for package in ["torch", encoder_package, "numpy", "Pillow"]},
     }
+    if is_resnet:
+        identity["checkpoint_sha256"] = RESNET18_SHA256
     if config.output_directory.exists():
         _, cached_paths, metadata = load_feature_cache(config.output_directory, config.features_name, config.metadata_name)
         if metadata["identity"] != identity or cached_paths != paths:
@@ -170,12 +249,27 @@ def extract_features(config: FeatureConfig, limit: int = 0) -> dict:
         return metadata
     device = select_device(config.device)
     print(f"Selected device: {device}", flush=True)
-    options = {"revision": config.revision, "cache_dir": str(config.model_cache), "local_files_only": config.local_files_only}
-    processor = CLIPImageProcessor.from_pretrained(config.model_name, **options)
-    model = CLIPVisionModelWithProjection.from_pretrained(config.model_name, use_safetensors=False, weights_only=True, **options)
-    matrix = encode_batches(rows, config.image_root, model, processor, device, config.batch_size, config.normalize)
-    metadata = {"identity": identity, "shape": list(matrix.shape), "device": str(device),
-                "batch_size": config.batch_size, "processor": processor.to_dict()}
+    if is_resnet:
+        import torch
+
+        encoder, resnet_processor, preprocessing = load_resnet18(config)
+
+        def encode(images: list[Image.Image]) -> Tensor:
+            # Torchvision transforms one image at a time.
+            batch = torch.stack([resnet_processor(image) for image in images]).to(device)
+            return encoder(batch)["embedding"]
+
+        matrix = _encode_batches(rows, config.image_root, encoder, encode, device, config.batch_size, config.normalize)
+    else:
+        from transformers import CLIPImageProcessor, CLIPVisionModelWithProjection
+
+        options = {"revision": config.revision, "cache_dir": str(config.model_cache), "local_files_only": config.local_files_only}
+        processor = CLIPImageProcessor.from_pretrained(config.model_name, **options)
+        model = CLIPVisionModelWithProjection.from_pretrained(config.model_name, use_safetensors=False, weights_only=True, **options)
+        preprocessing = processor.to_dict()
+        matrix = encode_batches(rows, config.image_root, model, processor, device, config.batch_size, config.normalize)
+    metadata: dict[str, object] = {"identity": identity, "shape": list(matrix.shape), "device": str(device),
+                                  "batch_size": config.batch_size, "processor": preprocessing}
     config.output_directory.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=config.output_directory.parent, prefix=".feature-extraction-") as temporary:
         staging = Path(temporary)
