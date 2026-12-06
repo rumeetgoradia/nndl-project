@@ -233,6 +233,19 @@ Implementation references: [CLIP documentation](https://huggingface.co/docs/tran
 [pinned checkpoint](https://huggingface.co/openai/clip-vit-base-patch32/tree/3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268),
 and [PyTorch MPS](https://docs.pytorch.org/docs/stable/notes/mps.html).
 
+## Frozen ResNet-18 features
+
+After the data audit, generate the ResNet-18 cache from the project directory.
+
+```sh
+uv run --extra ml --locked nndl-features --config configs/features_resnet18.toml
+```
+
+The first run downloads the ImageNet-1K checkpoint to `checkpoints/torchvision/`.
+The frozen encoder saves one normalized 512-value vector per audited training
+image. The cache and its metadata live in the Git-ignored directory
+`artifacts/features/resnet18/`. Both subclass splits (42 and 43) reuse this cache.
+
 ## Train the frozen-feature heads
 
 ```sh
