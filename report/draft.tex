@@ -141,10 +141,18 @@ from scratch for equal numbers of optimization steps.
 
 For ResNet-18, we start from the frozen heads and update the last residual
 block (4,720,640 encoder parameters) and both heads. Batch normalization
-running statistics stay fixed. We use the initial CLIP learning rates and
-training budget, and select checkpoints by the mean of familiar subclass
-accuracy and novel detection on validation. Both frozen and adapted
-checkpoints use equal-prior novelty calibration.
+running statistics stay fixed. We use the same three learning-rate and
+checkpoint selection recipes as for CLIP. Both frozen and adapted checkpoints
+use equal-prior novelty calibration.
+
+\paragraph{ResNet-18 training augmentation.}
+We generated three variants of each training image: a horizontal flip, a small
+crop resized back to the original dimensions, and a mild brightness and contrast
+adjustment. We cached frozen ResNet-18 features for each view and retrained the
+heads with the baseline settings and initialization seed. Each source image
+contributed one view per epoch. We chose the original half the time and sampled
+uniformly from the three variants the other half. Calibration and evaluation
+used original images under the same equal-prior procedure as the baseline.
 
 \subsection{Prototypes and novelty probabilities}
 For each class $k$, a prototype is its mean training representation, normalized
@@ -257,6 +265,14 @@ rejected and 3 accepted under the wrong subclass. When an unfamiliar image was
 accepted on split 43, its predicted subclass belonged to the correct
 superclass in 310 of 311 cases.
 
+\subsection{Training augmentation has mixed effects on novel detection}
+On split 42, augmentation raised familiar subclass accuracy from 78.39\% to
+79.95\%, while novel detection fell from 67.08\% to 65.93\%. On split 43,
+familiar accuracy rose from 78.08\% to 78.33\%, and novel detection rose
+from 70.30\% to 70.49\%. Mean accuracy rose by about 0.2 percentage points
+on both splits, and subclass cross-entropy decreased slightly in both cases.
+These small changes come from one training seed and two overlapping class splits.
+
 \subsection{Fine-tuning favors familiarity under the initial objective}
 Table~\ref{tab:finetuning} reports each CLIP recipe. Epoch zero means the
 frozen starting checkpoint won. The comparator is always the same frozen head
@@ -283,17 +299,22 @@ CE worsens from .4982 to .5084. This is a small exploratory difference, not evid
 that all fine-tuning is harmful. These particular recipes provide no basis to
 replace frozen CLIP.
 
-\paragraph{ResNet-18 under balanced selection.}
-Validation selected epoch two on split 42 and retained the frozen checkpoint
-on split 43. On split 42, fine-tuning improved familiar subclass accuracy
-from 78.39\% to 83.07\%, while novel detection fell from 67.08\% to 61.82\%.
-Mean evaluation accuracy fell from 72.73\% to 72.45\%, even as subclass
-cross-entropy decreased slightly from 0.6167 to 0.6108.
+\paragraph{ResNet-18 fine-tuning.}
+As with CLIP, known-loss selection improved familiar subclass accuracy on
+both splits, reaching 84.64\% on split 42 and 84.24\% on split 43. Novel
+detection fell to 60.86\% and 61.22\%, respectively. With balanced selection
+at the initial learning rates, validation picked epoch two on split 42 and
+kept the frozen checkpoint on split 43. On split 42, familiar accuracy rose
+from 78.39\% to 83.07\%, novel detection fell from 67.08\% to 61.82\%, and
+the mean fell from 72.73\% to 72.45\%. Subclass cross-entropy decreased from
+0.6167 to 0.6108. Smaller steps raised the mean to 73.51\% on split 42 and
+reduced it slightly from 74.19\% to 74.08\% on split 43. Under balanced
+selection, novel detection either declined or stayed at the frozen baseline.
 
-\subsection{Coarse novelty is easier in these local folds}
+\subsection{Superclass novelty varies by encoder and held-out group}
 \begin{table}[ht]
-\caption{Whole-superclass evaluation. Known is accuracy on images belonging to
-either familiar superclass; novel is rejection of the held-out superclass.
+\caption{Whole-superclass evaluation with frozen CLIP. Known is accuracy on
+images belonging to either familiar superclass; novel is rejection of the held-out superclass.
 Accuracy uses explicit hierarchical gate decisions; CE uses the documented
 heuristic coarse probability map.}
 \label{tab:superclass}
@@ -308,6 +329,12 @@ classes while rejecting 99.12\% of unfamiliar subclasses within familiar
 superclasses. A strong coarse result therefore does not establish strong fine
 recognition. Final reporting should retain the full case breakdowns, rather than
 emphasize overall fine accuracy dominated by held-out-superclass images.
+
+On the same folds, frozen ResNet-18 heads averaged 95.20\% familiar superclass
+accuracy and 59.22\% novel detection. Prototypes averaged 93.36\% and 72.84\%,
+respectively. The largest gap was on reptiles. ResNet-18 heads detected
+12.83\% of held-out reptiles and assigned 1,981 of the 2,354 reptile images
+to bird. CLIP heads detected 95.92\% under the same fold protocol.
 
 \section{Limitations and work still required}
 All representations were broadly pretrained. A class held out from task-specific
@@ -340,8 +367,8 @@ saved alongside them. The encoder comparison uses the frozen CLIP summary and
 the saved ResNet-18 metrics. Generated data and checkpoints remain outside Git.
 Rumeet implemented the data and evaluation pipeline and ran the CLIP
 experiments. Emma implemented frozen ResNet-18 feature extraction and ran the
-matched head training and novelty calibration experiments. Both authors will
-confirm the final contribution statement.
+matched head training, novelty calibration, fine-tuning, and augmentation
+experiments. Both authors will confirm the final contribution statement.
 
 \begin{thebibliography}{9}
 \bibitem[Radford et~al.(2021)]{radford2021}
