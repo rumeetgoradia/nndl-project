@@ -236,6 +236,15 @@ CLIP had higher familiar accuracy and novel detection on split 43. The encoder
 ranking changed with the choice of held-out subclasses, and the gain in mean
 accuracy from reweighting came with higher cross-entropy.
 
+\paragraph{ResNet-18 error analysis.}
+With equal-prior calibration on split 43, ResNet-18 rejected 84 of 406 familiar
+images as novel and accepted 5 under the wrong subclass. For 69 of the 84
+rejected images, the correct subclass was the model's top choice before
+rejection. We saw a similar pattern on split 42, with 80 familiar images
+rejected and 3 accepted under the wrong subclass. When an unfamiliar image was
+accepted on split 43, its predicted subclass belonged to the correct
+superclass in 310 of 311 cases.
+
 \subsection{Fine-tuning favors familiarity under the initial objective}
 Table~\ref{tab:finetuning} reports each selection recipe. Epoch zero means the
 frozen starting checkpoint won. The comparator is always the same frozen head
