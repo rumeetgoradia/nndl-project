@@ -1,0 +1,41 @@
+# Match the CLIP folds and rejection settings with frozen ResNet-18 features.
+[paths]
+features_config = "features_resnet18.toml"
+heads_config = "train_heads_resnet18.toml"
+prototypes_config = "prototypes_resnet18.toml"
+output_directory = "../artifacts/runs/superclass_resnet18_seed42"
+
+[folds]
+bird = "superclass_bird.toml"
+dog = "superclass_dog.toml"
+reptile = "superclass_reptile.toml"
+
+[experiment]
+methods = ["heads", "prototypes"]
+
+[inference]
+device = "auto"
+batch_size = 256
+
+[calibration]
+steps = 500
+learning_rate = 0.05
+weight_decay = 0.0001
+target_novel_prior = 0.5
+
+[superclass_rejection]
+known_acceptance = 0.95
+width_multiplier = 1.0
+minimum_width = 1e-6
+epsilon = 1e-12
+
+[outputs]
+checkpoint = "model.pt"
+calibration = "calibration.json"
+predictions = "predictions.json"
+metrics = "metrics.json"
+baseline_predictions = "no_superclass_rejection_predictions.json"
+baseline_metrics = "no_superclass_rejection_metrics.json"
+history = "history.json"
+metadata = "run_metadata.json"
+summary = "summary.json"

@@ -617,6 +617,33 @@ cases, and rejection-disabled comparisons are saved under
 `artifacts/runs/superclass_seed42/`. No leaderboard claim follows from these
 different local evaluation distributions.
 
+### Frozen ResNet-18 on the same superclass folds
+
+```sh
+uv run --extra ml --locked nndl-superclass --config configs/superclass_experiments_resnet18.toml
+```
+
+Both methods use the same folds and rejection settings as CLIP. The coarse
+cutoff is fitted separately for each encoder and fold to retain at least 95%
+of familiar superclass examples in validation.
+
+| Held-out superclass | Method | Known superclass accuracy | Novel superclass detection | Superclass CE |
+|---|---|---:|---:|---:|
+| Bird | Heads | 91.97% | 91.46% | 0.3668 |
+| Bird | Prototypes | 88.33% | 76.86% | 0.4154 |
+| Dog | Heads | 94.23% | 73.37% | 0.4257 |
+| Dog | Prototypes | 94.12% | 96.02% | 0.2435 |
+| Reptile | Heads | 99.41% | 12.83% | 1.4184 |
+| Reptile | Prototypes | 97.62% | 45.62% | 0.6541 |
+
+ResNet heads average 95.20% familiar superclass accuracy and 59.22% novel
+superclass detection across the three folds. ResNet prototypes average 93.36%
+and 72.84%. The largest gap from CLIP is in the reptile fold. ResNet heads
+flagged 302 of 2,354 held-out reptiles as novel and assigned 1,981 to bird.
+CLIP heads detected 95.92% of novel reptiles under the same fold protocol.
+The averages give each fold equal weight. Full results are saved locally in
+`artifacts/runs/superclass_resnet18_seed42/`.
+
 ## Requirements checkpoint (December 4)
 
 Reviewed against `project_handout.pdf`, the competition instructions, and our
