@@ -16,11 +16,12 @@
 \end{center}
 
 \begin{abstract}
-\textbf{Drafting note:} Finalize the abstract after integrating the ResNet-18
-comparison and final evaluation. The current finding is that familiar-class
+\textbf{Drafting note:} Finalize the abstract after final evaluation.
+The current finding is that familiar-class
 classification and unfamiliar-class rejection can move in opposite directions.
-Our local CLIP experiments compare linear heads, hierarchical mean prototypes,
-novelty calibration, and final-block fine-tuning. Fine-tuning improves familiar
+We compare frozen CLIP and ResNet-18 on two class splits. Our local CLIP
+experiments also compare linear heads, hierarchical mean prototypes, novelty
+calibration, and final-block fine-tuning. Fine-tuning improves familiar
 subclass accuracy under known-label checkpoint selection but reduces unfamiliar
 subclass detection on both inspected splits. A selection rule that considers both
 outcomes generally retains frozen CLIP. These local findings do not establish
@@ -40,12 +41,11 @@ than reproduce a zero-shot text-prompt classifier. Maximum softmax probability
 provides a simple novelty score \citep{hendrycks2017}; our monotone logistic
 mapping from that score to a novel probability is an implementation choice, not a
 method attributed to that reference. ImageNet-pretrained ResNet-18
-\citep{he2016} is the outstanding encoder comparison.
+\citep{he2016} provides a second frozen encoder for comparison.
 
 \textbf{To complete:} Expand related work using the proposal's open-set,
 coarse-to-fine, and hierarchical-prototype references. Explain how simple class
-means differ from learned prototype architectures. Integrate Emma's comparison
-before making any claim about CLIP versus ResNet.
+means differ from learned prototype architectures.
 
 \section{Data and evaluation protocol}
 The audited download contains 6,288 labeled training images, all RGB at
@@ -110,7 +110,15 @@ batch size 128, up to 100 epochs, and patience 15. Checkpoint selection minimize
 known-label calibration loss: all calibration images have familiar superclasses,
 but only familiar subclasses contribute to fine-label CE.
 
-For fine-tuning, the trained heads initialize a model whose last vision
+For the frozen encoder comparison, we use CLIP ViT-B/32 and ImageNet-pretrained
+ResNet-18. Each encoder uses the preprocessing that comes with its checkpoint.
+For ResNet-18, we take the 512 values immediately before the ImageNet
+classifier and normalize them to unit length. We train a separate pair of
+linear heads for each encoder using the same class splits, training seed, and
+optimizer settings. For each pair of heads, we fit the novelty mapping on the
+calibration split.
+
+For CLIP fine-tuning, the trained heads initialize a model whose last vision
 transformer block is trainable (7,087,872 encoder parameters). The other 11 blocks,
 external layer norms, and visual projection stay frozen. The initial recipe uses
 encoder/head learning rates $10^{-5}/10^{-3}$; a conservative recipe uses
@@ -168,7 +176,7 @@ calibration or compared directly with official hidden-test scores.
 \section{Results and interpretation}
 \subsection{Rejection depends on prevalence and class choice}
 Table~\ref{tab:subclass} compares the original empirical-prior map with the
-balanced-prior map, without retraining the underlying representations. All table
+balanced-prior map for CLIP, using fixed representations. All table
 accuracies are percentages; CE is an average negative log probability.
 
 \begin{table}[ht]
@@ -191,6 +199,42 @@ heads by mean known/novel accuracy on split 42 but underperform them on split 43
 Across the broader rejection-policy experiment, validation selected heads with a
 balanced cutoff on split 42 and prototypes with balanced argmax on split 43.
 Evaluation-only winners must not be substituted for those validation choices.
+
+\subsection{Comparing frozen CLIP and ResNet-18}
+Before applying novelty rejection, the ResNet-18 heads correctly classified
+386 of 406 familiar-subclass images on split 43 (95.07\%). With empirical-prior
+calibration, \texttt{novel} received the highest probability for every
+evaluation image. We saw the same behavior with frozen CLIP on this split.
+Giving familiar and novel examples equal weight during calibration recovered
+317 correct familiar predictions for ResNet-18 (78.08\%), while novel detection
+fell from 100\% to 70.30\%. With the same trained heads, changing the rejection
+rule substantially changed which images were accepted as familiar.
+
+\begin{table}[ht]
+\caption{Frozen encoder comparison under equal-prior calibration. Known is
+familiar subclass accuracy, Novel is unfamiliar subclass detection, and Mean
+weights them equally. CE is subclass cross-entropy.}
+\label{tab:frozen_encoders}
+\begin{center}\small
+\begin{tabular}{llrrrr}
+\toprule
+Split & Encoder & Known & Novel & Mean & CE \\
+\midrule
+42 & CLIP & 80.73 & 62.11 & 71.42 & 0.6550 \\
+42 & ResNet-18 & 78.39 & 67.08 & 72.73 & 0.6167 \\
+43 & CLIP & 82.02 & 76.79 & 79.41 & 0.4982 \\
+43 & ResNet-18 & 78.08 & 70.30 & 74.19 & 0.5756 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+For ResNet-18, equal-prior calibration increased mean accuracy and
+cross-entropy on both splits. In Table~\ref{tab:frozen_encoders}, ResNet-18 had a
+slightly higher mean on split 42, where it detected more novel subclasses.
+CLIP had higher familiar accuracy and novel detection on split 43. The encoder
+ranking changed with the choice of held-out subclasses, and the gain in mean
+accuracy from reweighting came with higher cross-entropy.
 
 \subsection{Fine-tuning favors familiarity under the initial objective}
 Table~\ref{tab:finetuning} reports each selection recipe. Epoch zero means the
@@ -252,7 +296,7 @@ images; 1,197 example filenames lack corresponding images. Its CSV gives hard
 labels, leaving the probability submission schema unclear. No final all-class
 model, official submission, or claim of beating the competition baseline is made.
 
-\textbf{Remaining work:} Integrate ResNet-18 results; add representative errors;
+\textbf{Remaining work:} Add representative errors;
 resolve the official baseline, filename coverage, and probability schema; specify
 how rejection calibration transfers to final all-class training; train and export
 the final selected model; finalize related work, abstract, conclusions, and the
@@ -262,12 +306,14 @@ official NeurIPS template used for this draft.
 \paragraph{Reproducibility and contributions.}
 Configuration files specify paths, splits, devices, optimization, and outputs.
 CUDA, MPS, or CPU is selected once per run. Saved artifacts include checkpoints,
-label order, predictions, metrics, source hashes, and version information. Tables
-are generated from a manifest of metric paths, with input hashes saved alongside
-them. Generated data and checkpoints remain outside Git. The final contribution
-statement must be confirmed by both authors: the CLIP/data/evaluation work is
-implemented; Emma's ResNet-18 task is assigned but not yet incorporated here.
-Do not describe assigned work as completed work.
+label order, predictions, metrics, source hashes, and version information. The
+CLIP tables are generated from a manifest of metric paths with input hashes
+saved alongside them. The encoder comparison uses the frozen CLIP summary and
+the saved ResNet-18 metrics. Generated data and checkpoints remain outside Git.
+Rumeet implemented the data and evaluation pipeline and ran the CLIP
+experiments. Emma implemented frozen ResNet-18 feature extraction and ran the
+matched head training and novelty calibration experiments. Both authors will
+confirm the final contribution statement.
 
 \begin{thebibliography}{9}
 \bibitem[Radford et~al.(2021)]{radford2021}
