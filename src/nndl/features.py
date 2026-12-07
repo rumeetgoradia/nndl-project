@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 
 from PIL import Image
 
+from nndl.augmentation import INDEX_FIELDS, VARIANTS, sha256_file, view_path
 from nndl.runtime import select_device
 from nndl.tables import read_csv
 
@@ -49,6 +50,7 @@ class FeatureConfig:
     local_files_only: bool
     features_name: str
     metadata_name: str
+    augmentation_indexes: tuple[str, ...] = ()
 
     def validate(self) -> None:
         if not isinstance(self.model_name, str) or not self.model_name.strip():
@@ -69,6 +71,10 @@ class FeatureConfig:
             raise ValueError("Output names must be simple filenames.")
         if self.features_name == self.metadata_name or not self.features_name.endswith(".npz"):
             raise ValueError("Feature output must end in .npz and differ from metadata output.")
+        if (any(not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", name)
+                for name in self.augmentation_indexes)
+                or len(set(self.augmentation_indexes)) != len(self.augmentation_indexes)):
+            raise ValueError("Augmentation index names must be simple and distinct.")
         root, output = self.image_root.resolve(), self.output_directory.resolve()
         if output == root or root in output.parents:
             raise ValueError("Feature outputs must be outside the raw image directory.")
@@ -86,14 +92,26 @@ def load_feature_config(path: Path) -> FeatureConfig:
         "inference": {"device", "batch_size", "normalize", "local_files_only"},
         "outputs": {"features", "metadata"},
     }
-    if set(document) != set(expected) or any(not isinstance(document[key], dict) or set(document[key]) != keys for key, keys in expected.items()):
+    if set(document) not in (set(expected), set(expected) | {"augmentation"}) or any(
+        not isinstance(document[key], dict) or set(document[key]) != keys for key, keys in expected.items()
+    ):
         raise ValueError("Configuration sections/keys must match configs/features.toml.")
     if any(not isinstance(value, str) or not value.strip() for value in document["paths"].values()):
         raise ValueError("Paths must be nonempty strings.")
+    indexes: tuple[str, ...] = ()
+    if "augmentation" in document:
+        augmentation = document["augmentation"]
+        if not isinstance(augmentation, dict) or set(augmentation) != {"indexes"}:
+            raise ValueError("[augmentation] requires indexes.")
+        names = augmentation["indexes"]
+        if not isinstance(names, list) or not names or any(not isinstance(name, str) for name in names):
+            raise ValueError("Provide a nonempty list of augmentation index names.")
+        indexes = tuple(names)
     config = FeatureConfig(
         **{key: (path.parent / Path(value).expanduser()).resolve() for key, value in document["paths"].items()},
         model_name=document["model"]["name"], revision=document["model"]["revision"],
         **document["inference"], features_name=document["outputs"]["features"], metadata_name=document["outputs"]["metadata"],
+        augmentation_indexes=indexes,
     )
     config.validate()
     return config
@@ -101,21 +119,62 @@ def load_feature_config(path: Path) -> FeatureConfig:
 
 def verified_rows(config: FeatureConfig, limit: int = 0) -> list[dict[str, str]]:
     """Check current file hashes so modified images cannot reuse a stale audit."""
+    rows = read_csv(config.manifest, {"path", "sha256", "width", "height"})
+    return verify_image_rows(rows, config.image_root, limit, "the audit")
+
+
+def augmentation_rows(config: FeatureConfig, audit_sha256: str) -> tuple[list[dict[str, str]], dict[str, object]]:
+    metadata_path = config.image_root / "metadata.json"
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    if metadata["identity"]["audit_manifest_sha256"] != audit_sha256:
+        raise ValueError("Augmentation indexes belong to a different audit manifest.")
+    source_hashes = {row["path"]: row["sha256"] for row in read_csv(config.manifest, {"path", "sha256"})}
+    rows_by_path: dict[str, dict[str, str]] = {}
+    index_hashes: dict[str, str] = {}
+    training_hashes: dict[str, str] = {}
+    for name in config.augmentation_indexes:
+        index = config.image_root / f"{name}.csv"
+        index_hash = sha256_file(index)
+        if index_hash != metadata["index_sha256"].get(name):
+            raise ValueError(f"Augmentation index checksum mismatch: {index}")
+        index_hashes[name] = index_hash
+        training_hashes[name] = metadata["identity"]["training_manifest_sha256"][name]
+        rows = read_csv(index, set(INDEX_FIELDS))
+        if not rows or len({row["path"] for row in rows}) != len(rows):
+            raise ValueError(f"Augmentation index must contain unique views: {index}")
+        for row in rows:
+            if (source_hashes.get(row["source_path"]) != row["source_sha256"]
+                    or row["variant"] not in VARIANTS
+                    or row["path"] != view_path(row["source_path"], row["variant"])):
+                raise ValueError(f"Augmentation index has an invalid view: {row['path']}")
+            # A view included in both training splits needs one vector.
+            if rows_by_path.setdefault(row["path"], row) != row:
+                raise ValueError(f"Augmentation indexes disagree on view: {row['path']}")
+    return list(rows_by_path.values()), {
+        "metadata_sha256": sha256_file(metadata_path),
+        "index_sha256": index_hashes,
+        "training_manifest_sha256": training_hashes,
+    }
+
+
+def verify_image_rows(
+    rows: list[dict[str, str]], image_root: Path, limit: int, source: str,
+) -> list[dict[str, str]]:
     if type(limit) is not int or limit < 0:
         raise ValueError("limit must be a nonnegative integer; 0 means all images.")
-    rows = sorted(read_csv(config.manifest, {"path", "sha256", "width", "height"}), key=lambda row: row["path"])
+    rows = sorted(rows, key=lambda row: row["path"])
     if not rows or len({row["path"] for row in rows}) != len(rows):
         raise ValueError("Audit manifest must contain unique image paths and at least one image.")
     rows = rows[:limit] if limit else rows
-    root = config.image_root.resolve()
+    root = image_root.resolve()
     for row in rows:
         image_path = (root / row["path"]).resolve()
         if not image_path.is_relative_to(root):
             raise ValueError(f"Image path escapes the image root: {row['path']}")
         if not re.fullmatch(r"[0-9a-f]{64}", row["sha256"]):
             raise ValueError(f"Invalid audit hash for {row['path']}")
-        if hashlib.sha256(image_path.read_bytes()).hexdigest() != row["sha256"]:
-            raise ValueError(f"Image changed since the audit: {row['path']}; rerun the audit.")
+        if sha256_file(image_path) != row["sha256"]:
+            raise ValueError(f"Image changed since {source}: {row['path']}; regenerate the input files.")
     return rows
 
 
@@ -237,17 +296,25 @@ def extract_features(config: FeatureConfig, limit: int = 0) -> dict[str, object]
     config.validate()
     is_resnet = config.model_name == "resnet18"
     encoder_package = "torchvision" if is_resnet else "transformers"
-    rows = verified_rows(config, limit)
+    audit_sha256 = sha256_file(config.manifest)
+    augmentation_identity = None
+    if config.augmentation_indexes:
+        indexed, augmentation_identity = augmentation_rows(config, audit_sha256)
+        rows = verify_image_rows(indexed, config.image_root, limit, "augmentation")
+    else:
+        rows = verified_rows(config, limit)
     paths = [row["path"] for row in rows]
     identity: dict[str, object] = {
         "model": config.model_name, "revision": config.revision, "normalize": config.normalize,
-        "manifest_sha256": hashlib.sha256(config.manifest.read_bytes()).hexdigest(),
+        "manifest_sha256": audit_sha256,
         "selected_paths_sha256": hashlib.sha256(json.dumps(paths).encode()).hexdigest(),
         "image_count": len(rows), "dtype": "float32",
         "versions": {package: version(package) for package in ["torch", encoder_package, "numpy", "Pillow"]},
     }
     if is_resnet:
         identity["checkpoint_sha256"] = RESNET18_SHA256
+    if augmentation_identity is not None:
+        identity["augmentation"] = augmentation_identity
     if config.output_directory.exists():
         _, cached_paths, metadata = load_feature_cache(config.output_directory, config.features_name, config.metadata_name)
         if metadata["identity"] != identity or cached_paths != paths:

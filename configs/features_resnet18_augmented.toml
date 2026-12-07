@@ -1,0 +1,24 @@
+# Separate cache for the saved training views.
+[paths]
+manifest = "../artifacts/audit/manifest.csv"
+image_root = "../data/augmented/conservative_v1"
+output_directory = "../artifacts/features/resnet18_augmented"
+model_cache = "../checkpoints/torchvision"
+
+[model]
+name = "resnet18"
+revision = "IMAGENET1K_V1"
+
+[inference]
+device = "auto"
+batch_size = 32
+normalize = true
+local_files_only = false
+
+[outputs]
+features = "features.npz"
+metadata = "metadata.json"
+
+[augmentation]
+# Names of the CSVs in image_root, without their extensions.
+indexes = ["split42", "split43"]

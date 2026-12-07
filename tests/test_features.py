@@ -4,6 +4,7 @@ import csv
 from dataclasses import replace
 import hashlib
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -12,7 +13,11 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from nndl.features import FeatureConfig, encode_batches, extract_features, load_feature_cache, load_feature_config, verified_rows
+from nndl.augmentation import INDEX_FIELDS, sha256_file, view_path
+from nndl.features import (
+    FeatureConfig, augmentation_rows, encode_batches, extract_features, load_feature_cache,
+    load_feature_config, verified_rows, verify_image_rows,
+)
 from nndl.runtime import select_device
 
 
@@ -48,6 +53,44 @@ class FeatureConfigTests(FeatureFixture):
         (self.root / "a.png").write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "changed since the audit"):
             verified_rows(self.config)
+
+    def test_augmentation_indexes_share_rows_and_reject_changed_files(self) -> None:
+        image_root = self.base / "augmented"
+        rows: dict[str, dict[str, str]] = {}
+        for source in ("a.png", "b.png", "c.png"):
+            relative = view_path(source, "flip")
+            target = image_root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            original = self.root / source
+            target.write_bytes(original.read_bytes())
+            rows[source] = {"source_path": source, "source_sha256": sha256_file(original),
+                            "variant": "flip", "path": relative, "sha256": sha256_file(target)}
+
+        input_hashes: dict[str, str] = {}
+        for name, sources in (("split42", ("a.png", "b.png")), ("split43", ("b.png", "c.png"))):
+            index = image_root / f"{name}.csv"
+            with index.open("w", newline="") as file:
+                writer = csv.DictWriter(file, fieldnames=INDEX_FIELDS)
+                writer.writeheader()
+                writer.writerows(rows[source] for source in sources)
+            input_hashes[name] = sha256_file(index)
+        audit_hash = sha256_file(self.manifest)
+        (image_root / "metadata.json").write_text(json.dumps({
+            "identity": {"audit_manifest_sha256": audit_hash, "training_manifest_sha256": input_hashes},
+            "index_sha256": input_hashes,
+        }))
+        config = replace(self.config, image_root=image_root, augmentation_indexes=("split42", "split43"))
+        indexed, provenance = augmentation_rows(config, audit_hash)
+        verified = verify_image_rows(indexed, image_root, 0, "augmentation")
+        self.assertEqual([row["path"] for row in verified], sorted(row["path"] for row in rows.values()))
+        self.assertEqual(provenance["index_sha256"], input_hashes)
+
+        (image_root / rows["a.png"]["path"]).write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "changed since augmentation"):
+            verify_image_rows(indexed, image_root, 0, "augmentation")
+        (image_root / "split43.csv").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "index checksum mismatch"):
+            augmentation_rows(config, audit_hash)
 
     def test_invalid_configuration_and_path_escape(self):
         for config in [replace(self.config, revision="main"), replace(self.config, batch_size=0),

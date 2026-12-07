@@ -140,6 +140,19 @@ views allowed for that split, with links and hashes for the originals.
 Calibration and evaluation use the raw images. Rerunning the command checks
 the saved views and their indexes.
 
+### Extract features for the saved views
+
+```sh
+uv run --extra ml --locked nndl-features --config configs/features_resnet18_augmented.toml
+```
+
+This caches one frozen ResNet-18 vector per unique view in
+`artifacts/features/resnet18_augmented/`. The cache keys are the view paths
+from the CSV indexes. Its metadata records the original audit hash, the
+augmentation index hashes, and the encoder weights. To use CLIP, keep the
+same image root and indexes and use the CLIP model, revision, and model cache
+with a separate feature output directory.
+
 ## Superclass novelty folds
 
 ```sh
