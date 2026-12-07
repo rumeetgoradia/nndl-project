@@ -78,6 +78,22 @@ class PartitionTests(unittest.TestCase):
 
 @unittest.skipUnless(ML_AVAILABLE, "Install the ml extra for training tests")
 class TrainingIntegrationTests(unittest.TestCase):
+    def test_training_views_are_repeatable_and_stay_with_their_source(self) -> None:
+        import torch
+
+        from nndl.training import choose_training_views
+
+        originals = torch.arange(32, dtype=torch.float32).reshape(-1, 1)
+        variants = originals.unsqueeze(1) + torch.tensor([100, 200, 300]).reshape(1, 3, 1)
+        first = choose_training_views(originals, variants, 0.5, torch.Generator().manual_seed(43))
+        second = choose_training_views(originals, variants, 0.5, torch.Generator().manual_seed(43))
+        allowed = torch.cat([originals.unsqueeze(1), variants], dim=1)
+        self.assertTrue(torch.equal(first, second))
+        self.assertEqual(first.shape, originals.shape)
+        self.assertTrue((allowed == first.unsqueeze(1)).any(dim=1).all())
+        self.assertTrue((first == originals).any())
+        self.assertTrue((first != originals).any())
+
     def test_monotone_calibration_improves_separable_examples(self):
         import torch
         from nndl.novelty import calibrated_probabilities, fit_confidence_calibrator

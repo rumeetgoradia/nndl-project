@@ -1,18 +1,26 @@
 """Train two linear heads on frozen features, then calibrate subclass novelty."""
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 from importlib.metadata import version
 import json
 from pathlib import Path
 import tempfile
+from typing import Any, TYPE_CHECKING
 
+from nndl.augmentation import INDEX_FIELDS, VARIANTS, sha256_file
 from nndl.evaluation import evaluate_predictions
 from nndl.features import load_feature_cache, load_feature_config
 from nndl.novelty import calibrated_probabilities, fit_confidence_calibrator
 from nndl.runtime import select_device
 from nndl.tables import read_csv
-from nndl.training_config import load_training_config
+from nndl.training_config import AugmentationTrainingConfig, load_training_config
+
+if TYPE_CHECKING:
+    from torch import Generator, Tensor, device as Device
+    from torch.nn import ModuleDict
 
 
 LEVELS = ("superclass", "subclass")
@@ -83,7 +91,65 @@ def predict_probabilities(heads, features, batch_size):
     return {level: torch.cat(values) for level, values in outputs.items()}
 
 
-def fit_heads(train_x, train_rows, calibration_x, calibration_rows, orders, settings, novel_ids, device):
+def load_training_views(
+    augmentation: AugmentationTrainingConfig,
+    training_manifest: Path,
+    train_rows: list[dict[str, str]],
+    feature_identity: dict[str, Any],
+    feature_dimension: int,
+    device: Device,
+) -> tuple[Tensor, dict[str, Any]]:
+    import torch
+
+    config = load_feature_config(augmentation.features_config)
+    matrix, paths, metadata = load_feature_cache(config.output_directory, config.features_name, config.metadata_name)
+    identity = metadata["identity"]
+    encoder_keys = ("model", "revision", "checkpoint_sha256", "normalize", "manifest_sha256")
+    if matrix.shape[1] != feature_dimension or any(identity.get(key) != feature_identity.get(key) for key in encoder_keys):
+        raise ValueError("Original and augmented caches must use the same encoder and audit.")
+    if augmentation.index not in config.augmentation_indexes or "augmentation" not in identity:
+        raise ValueError("The configured feature cache does not include this augmentation index.")
+    provenance = identity["augmentation"]
+    if provenance["training_manifest_sha256"].get(augmentation.index) != sha256_file(training_manifest):
+        raise ValueError("Augmentation index belongs to a different training split.")
+    index_file = config.image_root / f"{augmentation.index}.csv"
+    index_hash = sha256_file(index_file)
+    if provenance["index_sha256"].get(augmentation.index) != index_hash:
+        raise ValueError("Augmentation index changed after feature extraction.")
+
+    rows = read_csv(index_file, set(INDEX_FIELDS))
+    source_hashes = {row["path"]: row["sha256"] for row in train_rows}
+    view_rows = {(row["source_path"], row["variant"]): row["path"] for row in rows}
+    expected = {(source, variant) for source in source_hashes for variant in VARIANTS}
+    # Require exactly the views assigned to this split's training images.
+    if (view_rows.keys() != expected or len(rows) != len(expected)
+            or any(source_hashes.get(row["source_path"]) != row["source_sha256"] for row in rows)):
+        raise ValueError("Augmentation views do not match the training images.")
+    by_path = {path: i for i, path in enumerate(paths)}
+    indices = [[by_path[view_rows[(row["path"], variant)]] for variant in VARIANTS] for row in train_rows]
+    return torch.from_numpy(matrix[indices]).to(device), {
+        "feature_sha256": metadata["features_sha256"],
+        "features_config_sha256": sha256_file(augmentation.features_config),
+        "index": augmentation.index, "index_sha256": index_hash, "probability": augmentation.probability,
+        "variants": list(VARIANTS),
+    }
+
+
+def choose_training_views(originals: Tensor, variants: Tensor, probability: float, generator: Generator) -> Tensor:
+    import torch
+
+    count = len(originals)
+    variant = torch.randint(variants.shape[1], (count,), generator=generator).to(originals.device)
+    use_variant = (torch.rand(count, generator=generator) < probability).to(originals.device)
+    rows = torch.arange(count, device=originals.device)
+    return torch.where(use_variant.unsqueeze(1), variants[rows, variant], originals)
+
+
+def fit_heads(
+    train_x: Tensor, train_rows: list[dict[str, str]], calibration_x: Tensor, calibration_rows: list[dict[str, str]],
+    orders: dict[str, list[str]], settings: dict[str, Any], novel_ids: dict[str, str], device: Device,
+    *, augmented_x: Tensor | None = None, augmentation_probability: float = 0.5,
+) -> tuple[ModuleDict, list[dict[str, float]], int]:
     import torch
     from torch.nn import functional as F
 
@@ -100,16 +166,25 @@ def fit_heads(train_x, train_rows, calibration_x, calibration_rows, orders, sett
         calibration_y[level] = torch.tensor(labels, device=device)
     optimizer = torch.optim.AdamW(heads.parameters(), lr=settings["learning_rate"], weight_decay=settings["weight_decay"])
     generator = torch.Generator(device="cpu").manual_seed(settings["seed"])
+    # Augmentation draws leave the baseline shuffle sequence intact.
+    view_generator = torch.Generator(device="cpu").manual_seed(settings["seed"] + 1)
     best_loss, best_state, best_epoch, stale = float("inf"), None, 0, 0
-    history = []
+    history: list[dict[str, float]] = []
     for epoch in range(1, settings["epochs"] + 1):
         heads.train()
         permutation = torch.randperm(len(train_x), generator=generator)
+        epoch_x = train_x if augmented_x is None else choose_training_views(
+            train_x, augmented_x, augmentation_probability, view_generator,
+        )
         total = 0.0
         for offset in range(0, len(train_x), settings["batch_size"]):
             indices = permutation[offset:offset + settings["batch_size"]].to(device)
             optimizer.zero_grad(set_to_none=True)
-            loss = sum(settings[f"{level}_loss_weight"] * F.cross_entropy(heads[level](train_x[indices]), train_y[level][indices]) for level in LEVELS)
+            batch = epoch_x[indices]
+            loss = (
+                F.cross_entropy(heads["superclass"](batch), train_y["superclass"][indices]) * settings["superclass_loss_weight"]
+                + F.cross_entropy(heads["subclass"](batch), train_y["subclass"][indices]) * settings["subclass_loss_weight"]
+            )
             if not torch.isfinite(loss):
                 raise ValueError("Nonfinite training loss.")
             loss.backward()
@@ -128,6 +203,8 @@ def fit_heads(train_x, train_rows, calibration_x, calibration_rows, orders, sett
             print(f"Epoch {epoch}: training loss={total / len(train_x):.4f}; calibration loss={calibration_loss:.4f}", flush=True)
         if stale >= settings["patience"]:
             break
+    if best_state is None:
+        raise ValueError("Training did not produce a usable checkpoint.")
     heads.load_state_dict(best_state)
     print(f"Selected epoch {best_epoch} using known-class calibration loss {best_loss:.4f}", flush=True)
     return heads, history, best_epoch
@@ -147,7 +224,7 @@ def prediction_payload(rows, orders, probabilities, novel_ids, calibration=None)
             "predictions": [{"path": row["path"], **{f"{level}_probabilities": scores[level][i] for level in LEVELS}} for i, row in enumerate(rows)]}
 
 
-def train_from_config(config_path: Path):
+def train_from_config(config_path: Path) -> dict[str, Any]:
     import torch
 
     config = load_training_config(config_path)
@@ -169,10 +246,24 @@ def train_from_config(config_path: Path):
     index = {path: i for i, path in enumerate(feature_paths)}
     train_x = feature_tensor(train_rows, matrix, index, device)
     calibration_x = feature_tensor(calibration_rows, matrix, index, device)
-    heads, history, best_epoch = fit_heads(train_x, train_rows, calibration_x, calibration_rows, orders, config.training, novel_ids, device)
+    augmented_x, augmentation_metadata = None, None
+    probability = 0.5
+    if config.augmentation is not None:
+        augmented_x, augmentation_metadata = load_training_views(
+            config.augmentation, paths["train"], train_rows, feature_metadata["identity"], matrix.shape[1], device,
+        )
+        probability = config.augmentation.probability
+        augmentation_metadata["sampling_seed"] = config.training["seed"] + 1
+        print(f"Training augmentation: {probability:.0%} chance of one saved variant per image per epoch", flush=True)
+    heads, history, best_epoch = fit_heads(
+        train_x, train_rows, calibration_x, calibration_rows, orders, config.training, novel_ids, device,
+        augmented_x=augmented_x, augmentation_probability=probability,
+    )
     calibration_probabilities = predict_probabilities(heads, calibration_x, config.training["batch_size"])
     is_novel = torch.tensor([row["target_subclass_index"] == novel_ids["subclass"] for row in calibration_rows], device=device)
-    novelty = fit_confidence_calibrator(calibration_probabilities["subclass"], is_novel, **config.calibration)
+    novelty = fit_confidence_calibrator(
+        calibration_probabilities["subclass"], is_novel, **config.calibration, target_novel_prior=config.target_novel_prior,
+    )
     print(f"Subclass confidence calibration complete: BCE={novelty['binary_cross_entropy']:.4f}", flush=True)
 
     # Evaluation targets are first read after checkpoint and novelty calibration are fixed.
@@ -184,7 +275,10 @@ def train_from_config(config_path: Path):
     payload = prediction_payload(evaluation_rows, orders, probabilities, novel_ids, novelty)
     reports = {}
     for key, predictions in [("closed_metrics", closed_payload), ("metrics", payload)]:
-        reports[key] = evaluate_predictions(evaluation_rows, train_rows, predictions, **config.labels)
+        reports[key] = evaluate_predictions(
+            evaluation_rows, train_rows, predictions,
+            novel_superclass_index=novel_ids["superclass"], novel_subclass_index=novel_ids["subclass"],
+        )
     metadata = {
         "protocol": "frozen_linear_heads_subclass_novelty", "device": str(device), "best_epoch": best_epoch,
         "training": config.training, "calibration_settings": config.calibration, "labels": config.labels,
@@ -196,9 +290,13 @@ def train_from_config(config_path: Path):
         "versions": {package: version(package) for package in ["torch", "numpy"]},
         "partition_counts": {"train": len(train_rows), "calibration": len(calibration_rows), "evaluation": len(evaluation_rows)},
         "limitations": ["Single seed; no uncertainty estimate.", "Novel superclass probability is zero in this subclass-only experiment.",
-                        "Novel probabilities reflect calibration prevalence; hidden-test prevalence may differ.",
+                        "Novel probabilities depend on the calibration prior; hidden-test prevalence may differ.",
                         "Seeded runs need not be bitwise identical across hardware or software versions."],
     }
+    if config.target_novel_prior is not None:
+        metadata["calibration_settings"] = {**config.calibration, "target_novel_prior": config.target_novel_prior}
+    if augmentation_metadata is not None:
+        metadata["augmentation"] = augmentation_metadata
     outputs = {"history": history, "calibration": novelty, "predictions": payload, "closed_predictions": closed_payload, "metadata": metadata, **reports}
     paths["output_directory"].parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=paths["output_directory"].parent, prefix=".head-training-") as temporary:

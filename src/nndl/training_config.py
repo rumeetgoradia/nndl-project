@@ -3,16 +3,27 @@
 from dataclasses import dataclass
 import math
 from pathlib import Path
+import re
 import tomllib
+from typing import Any
+
+
+@dataclass(frozen=True)
+class AugmentationTrainingConfig:
+    features_config: Path
+    index: str
+    probability: float
 
 
 @dataclass(frozen=True)
 class TrainingConfig:
     paths: dict[str, Path]
-    training: dict
-    calibration: dict
+    training: dict[str, Any]
+    calibration: dict[str, Any]
     labels: dict[str, str]
     outputs: dict[str, str]
+    augmentation: AugmentationTrainingConfig | None = None
+    target_novel_prior: float | None = None
 
 
 def load_training_config(path: Path) -> TrainingConfig:
@@ -26,8 +37,13 @@ def load_training_config(path: Path) -> TrainingConfig:
         "labels": {"novel_superclass_index", "novel_subclass_index"},
         "outputs": {"checkpoint", "history", "calibration", "predictions", "metrics", "closed_predictions", "closed_metrics", "metadata"},
     }
-    if set(document) != set(schema) or any(not isinstance(document[key], dict) or set(document[key]) != keys for key, keys in schema.items()):
-        raise ValueError("Configuration sections/keys must match configs/train_heads.toml.")
+    if set(document) not in (set(schema), set(schema) | {"augmentation"}):
+        raise ValueError("Configuration sections must match configs/train_heads.toml.")
+    for key, required in schema.items():
+        optional = {"target_novel_prior"} if key == "calibration" else set()
+        section = document[key]
+        if not isinstance(section, dict) or not required <= section.keys() or section.keys() - required - optional:
+            raise ValueError(f"Invalid keys in [{key}].")
     for key, value in document["paths"].items():
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"Path {key} must be a nonempty string.")
@@ -56,4 +72,27 @@ def load_training_config(path: Path) -> TrainingConfig:
                 raise ValueError(f"{section}.{key} must be finite and {'nonnegative' if key == 'weight_decay' else 'positive'}.")
     if any(not isinstance(value, str) or not value.strip() for value in document["labels"].values()):
         raise ValueError("Novel label IDs must be nonempty strings.")
-    return TrainingConfig(paths, document["training"], document["calibration"], document["labels"], outputs)
+
+    calibration = dict(document["calibration"])
+    # Keep the optimizer settings separate from the optional calibration prior.
+    prior = calibration.pop("target_novel_prior", None)
+    if prior is not None and (type(prior) not in (int, float) or not 0 < prior < 1):
+        raise ValueError("calibration.target_novel_prior must be between 0 and 1.")
+    augmentation = None
+    if "augmentation" in document:
+        settings = document["augmentation"]
+        if not isinstance(settings, dict) or set(settings) != {"features_config", "index", "probability"}:
+            raise ValueError("[augmentation] requires features_config, index, and probability.")
+        feature_path, index, probability = (settings[key] for key in ("features_config", "index", "probability"))
+        if not isinstance(feature_path, str) or not feature_path.strip():
+            raise ValueError("augmentation.features_config must be a nonempty path.")
+        if not isinstance(index, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", index):
+            raise ValueError("augmentation.index must be a simple index name.")
+        if type(probability) not in (int, float) or not 0 < probability <= 1:
+            raise ValueError("augmentation.probability must be greater than 0 and at most 1.")
+        augmentation = AugmentationTrainingConfig(
+            (path.parent / Path(feature_path).expanduser()).resolve(), index, float(probability),
+        )
+    return TrainingConfig(
+        paths, document["training"], calibration, document["labels"], outputs, augmentation, prior,
+    )

@@ -1,14 +1,24 @@
 """Monotone confidence calibration using held-out known and novel subclasses."""
 
 import math
+from typing import Any, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from torch import Tensor
 
 
-def fit_confidence_calibrator(probabilities, is_novel, steps, learning_rate, weight_decay):
+def fit_confidence_calibrator(
+    probabilities: "Tensor", is_novel: "Tensor", steps: int, learning_rate: float,
+    weight_decay: float, *, target_novel_prior: float | None = None,
+) -> dict[str, Any]:
     """Fit P(novel) from 1-max-softmax; all tensor operations use the input device."""
     if probabilities.ndim != 2 or len(probabilities) != len(is_novel) or not len(probabilities):
         raise ValueError("Calibration probabilities and labels must have matching nonempty rows.")
     score = 1 - probabilities.detach().max(dim=1).values
-    return fit_score_calibrator(score, is_novel, steps, learning_rate, weight_decay, method="monotone_logistic_max_softmax")
+    return fit_score_calibrator(
+        score, is_novel, steps, learning_rate, weight_decay, method="monotone_logistic_max_softmax",
+        target_novel_prior=target_novel_prior,
+    )
 
 
 def fit_score_calibrator(score, is_novel, steps, learning_rate, weight_decay, method="monotone_logistic_distance", target_novel_prior=None):

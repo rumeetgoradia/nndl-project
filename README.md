@@ -153,6 +153,33 @@ augmentation index hashes, and the encoder weights. To use CLIP, keep the
 same image root and indexes and use the CLIP model, revision, and model cache
 with a separate feature output directory.
 
+### Train frozen ResNet-18 heads with augmentation
+
+```sh
+uv run --extra ml --locked nndl-train-heads --config configs/train_heads_resnet18_augmented.toml
+uv run --extra ml --locked nndl-train-heads --config configs/train_heads_resnet18_augmented_split43.toml
+```
+
+The new heads use the same initialization seed, training settings, and batch
+order as the original-only baseline. For each source image in each epoch,
+a separate seeded sampler uses the original view with 50% probability.
+Otherwise it chooses uniformly among the three saved variants. Both heads
+use that same view. Calibration and evaluation use original-image features,
+and both comparisons use the same equal-prior calibration procedure.
+
+| Split | Training views | Familiar subclass accuracy | Novel subclass detection | Mean | Subclass cross-entropy |
+|---|---|---:|---:|---:|---:|
+| 42 | Original only | 78.39% | 67.08% | 72.73% | 0.6167 |
+| 42 | Augmented | 79.95% | 65.93% | 72.94% | 0.6150 |
+| 43 | Original only | 78.08% | 70.30% | 74.19% | 0.5756 |
+| 43 | Augmented | 78.33% | 70.49% | 74.41% | 0.5736 |
+
+The mix raised mean accuracy by about 0.2 percentage points on both splits.
+Novel detection fell on split 42 and rose slightly on split 43. These are
+small differences from one training seed on two overlapping class splits.
+The local runs are saved in `artifacts/runs/resnet18_augmented_seed42/` and
+`artifacts/runs/resnet18_augmented_split43/`.
+
 ## Superclass novelty folds
 
 ```sh
