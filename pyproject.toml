@@ -11,6 +11,7 @@ ml = ["numpy>=1.26,<3", "torch>=2.6,<3", "torchvision>=0.21,<1", "transformers>=
 [project.scripts]
 nndl-audit = "nndl.audit:main"
 nndl-split = "nndl.splits:main"
+nndl-augment = "nndl.augmentation:main"
 nndl-evaluate = "nndl.evaluation:main"
 nndl-features = "nndl.features:main"
 nndl-train-heads = "nndl.training:main"

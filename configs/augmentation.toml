@@ -1,0 +1,11 @@
+[paths]
+data_config = "data.toml"
+output_directory = "../data/augmented/conservative_v1"
+
+[training_splits]
+split42 = "splits.toml"
+split43 = "splits_seed43.toml"
+
+[augmentation]
+# Use the same views for ResNet-18 and CLIP.
+seed = 42

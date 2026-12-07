@@ -121,6 +121,25 @@ This protocol measures novel subclasses within familiar superclasses.
 The proportion of novel images in local splits is artificial; report it and
 seen/novel metrics separately rather than assuming it matches the hidden test set.
 
+## Training augmentation views
+
+After generating both subclass splits, create the views from the project directory.
+
+```sh
+uv run --extra ml --locked nndl-augment --config configs/augmentation.toml
+```
+
+The command saves three PNGs per source training image: a horizontal flip, a
+small crop resized back to the original size, and a mild brightness and contrast
+change. The seed and source filename determine each variant so ResNet-18 and
+CLIP can use the same pixels.
+
+The Git-ignored output is `data/augmented/conservative_v1/`. Images shared by
+both training splits are saved once. `split42.csv` and `split43.csv` list the
+views allowed for that split, with links and hashes for the originals.
+Calibration and evaluation use the raw images. Rerunning the command checks
+the saved views and their indexes.
+
 ## Superclass novelty folds
 
 ```sh
