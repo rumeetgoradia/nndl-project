@@ -886,6 +886,32 @@ for final-block adaptation.
 The local MPS runs are in `artifacts/runs/resnet18_last_block_balanced_seed42/`
 and `artifacts/runs/resnet18_last_block_balanced_split43/`.
 
+### ResNet-18 familiar-loss and smaller-step recipes
+
+These runs match the other two CLIP fine-tuning recipes. Familiar-loss
+selection changes the checkpoint rule at the original learning rates. The
+smaller-step recipe keeps balanced selection and reduces both learning rates
+tenfold. Each run starts from the same frozen ResNet-18 heads for its split.
+
+```sh
+uv run --extra ml --locked nndl-finetune --config configs/finetune_resnet18.toml
+uv run --extra ml --locked nndl-finetune --config configs/finetune_resnet18_split43.toml
+uv run --extra ml --locked nndl-finetune --config configs/finetune_resnet18_conservative.toml
+uv run --extra ml --locked nndl-finetune --config configs/finetune_resnet18_conservative_split43.toml
+```
+
+| Split | Recipe | Selected epoch | Familiar accuracy | Novel detection | Mean | Subclass cross-entropy |
+|---|---|---:|---:|---:|---:|---:|
+| 42 | Familiar loss | 5 | 84.64% | 60.86% | 72.75% | 0.6034 |
+| 43 | Familiar loss | 5 | 84.24% | 61.22% | 72.73% | 0.5896 |
+| 42 | Smaller steps | 3 | 80.99% | 66.03% | 73.51% | 0.6101 |
+| 43 | Smaller steps | 2 | 78.82% | 69.34% | 74.08% | 0.5771 |
+
+Familiar-loss selection improves familiar accuracy and reduces novel
+detection on both splits. Smaller steps improve the mean on split 42
+(72.73% to 73.51%) and slightly reduce it on split 43 (74.19% to 74.08%).
+The outputs are in the run directories specified in the four configs.
+
 ## Report draft and submission work
 
 A five-page working draft is in `report/draft.tex`, including model equations,
