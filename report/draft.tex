@@ -19,13 +19,15 @@
 \textbf{Drafting note:} Finalize the abstract after final evaluation.
 The current finding is that familiar-class
 classification and unfamiliar-class rejection can move in opposite directions.
-We compare frozen CLIP and ResNet-18 on two class splits. Our local CLIP
-experiments also compare linear heads, hierarchical mean prototypes, novelty
-calibration, and final-block fine-tuning. Fine-tuning improves familiar
-subclass accuracy under known-label checkpoint selection but reduces unfamiliar
-subclass detection on both inspected splits. A selection rule that considers both
-outcomes generally retains frozen CLIP. These local findings do not establish
-performance relative to the official competition baseline.
+We compare frozen CLIP and ResNet-18 on two class splits and evaluate
+final-block fine-tuning for both encoders. Our local CLIP experiments also
+compare linear heads, hierarchical mean prototypes, and novelty calibration.
+Selecting a fine-tuned CLIP checkpoint by known-label loss improves familiar
+subclass accuracy and reduces unfamiliar subclass detection on both splits.
+Under the matched balanced selection recipe, validation retains the frozen
+checkpoint in three of four encoder and split comparisons. These local
+findings do not establish performance relative to the official competition
+baseline.
 \end{abstract}
 
 \section{Question and scope}
@@ -40,8 +42,11 @@ CLIP learns transferable representations from image--text pairs
 than reproduce a zero-shot text-prompt classifier. Maximum softmax probability
 provides a simple novelty score \citep{hendrycks2017}; our monotone logistic
 mapping from that score to a novel probability is an implementation choice, not a
-method attributed to that reference. ImageNet-pretrained ResNet-18
-\citep{he2016} provides a second frozen encoder for comparison.
+method attributed to that reference. We include ImageNet-pretrained ResNet-18
+as a convolutional encoder for comparison. Its residual blocks use shortcuts
+that give gradients a more direct path and help make deep networks easier to
+optimize \citep{he2016}. The encoder comparison varies both architecture and
+pretraining.
 
 \textbf{To complete:} Expand related work using the proposal's open-set,
 coarse-to-fine, and hierarchical-prototype references. Explain how simple class
@@ -133,6 +138,13 @@ novelty mapping. Balanced-score ties prefer lower known-label loss; exact ties
 retain the earlier candidate. Epoch zero is always eligible, so selection may
 retain the frozen model. This is warm-start fine-tuning, not two models trained
 from scratch for equal numbers of optimization steps.
+
+For ResNet-18, we start from the frozen heads and update the last residual
+block (4,720,640 encoder parameters) and both heads. Batch normalization
+running statistics stay fixed. We use the initial CLIP learning rates and
+training budget, and select checkpoints by the mean of familiar subclass
+accuracy and novel detection on validation. Both frozen and adapted
+checkpoints use equal-prior novelty calibration.
 
 \subsection{Prototypes and novelty probabilities}
 For each class $k$, a prototype is its mean training representation, normalized
@@ -246,12 +258,12 @@ accepted on split 43, its predicted subclass belonged to the correct
 superclass in 310 of 311 cases.
 
 \subsection{Fine-tuning favors familiarity under the initial objective}
-Table~\ref{tab:finetuning} reports each selection recipe. Epoch zero means the
+Table~\ref{tab:finetuning} reports each CLIP recipe. Epoch zero means the
 frozen starting checkpoint won. The comparator is always the same frozen head
 checkpoint with its novelty mapping refitted under the same 50\% prior.
 
 \begin{table}[ht]
-\caption{Partial fine-tuning evaluation. Definitions match Table~\ref{tab:subclass}.
+\caption{CLIP final-block fine-tuning. Definitions match Table~\ref{tab:subclass}.
 Balanced selection and smaller steps both use balanced validation accuracy.}
 \label{tab:finetuning}
 \input{generated/finetuning.tex}
@@ -270,6 +282,13 @@ split 43. That latter model improves balanced validation accuracy only from
 CE worsens from .4982 to .5084. This is a small exploratory difference, not evidence
 that all fine-tuning is harmful. These particular recipes provide no basis to
 replace frozen CLIP.
+
+\paragraph{ResNet-18 under balanced selection.}
+Validation selected epoch two on split 42 and retained the frozen checkpoint
+on split 43. On split 42, fine-tuning improved familiar subclass accuracy
+from 78.39\% to 83.07\%, while novel detection fell from 67.08\% to 61.82\%.
+Mean evaluation accuracy fell from 72.73\% to 72.45\%, even as subclass
+cross-entropy decreased slightly from 0.6167 to 0.6108.
 
 \subsection{Coarse novelty is easier in these local folds}
 \begin{table}[ht]
