@@ -72,6 +72,48 @@ class LastBlockTests(unittest.TestCase):
         with torch.no_grad():
             self.assertTrue(torch.equal(tokens, prefix_tokens(model, pixels)))
 
+    @unittest.skipUnless(importlib.util.find_spec("torchvision"), "Install Torchvision")
+    def test_resnet_prefix_matches_frozen_features_and_freezes_bn_statistics(self) -> None:
+        import torch
+        from torch.nn import functional as F
+        from torchvision.models import ResNet18_Weights, resnet18
+        from torchvision.models.feature_extraction import create_feature_extractor
+
+        from nndl.finetuning import cpu_state, load_resnet_encoder
+
+        torch.manual_seed(7)
+        config_path = Path(__file__).resolve().parents[1] / "configs/finetune_resnet18_balanced.toml"
+        *_, features = load_config(config_path)
+        model = resnet18(weights=None)
+        processor = ResNet18_Weights.IMAGENET1K_V1.transforms()
+        with patch("nndl.finetuning.load_resnet18_checkpoint", return_value=(model, processor, {})):
+            encoder = load_resnet_encoder(features, torch.device("cpu"))
+
+        pixels = torch.randn(2, 3, 32, 32)
+        frozen = create_feature_extractor(model, return_nodes={"flatten": "embedding"}).eval()
+        with torch.no_grad():
+            expected = F.normalize(frozen(pixels)["embedding"], dim=1)
+            activations = encoder.prefix(pixels)
+        self.assertTrue(torch.allclose(encoder.embed(activations), expected, atol=1e-6))
+
+        before = cpu_state(encoder.model)
+        heads = torch.nn.ModuleDict({level: torch.nn.Linear(512, 2) for level in ("superclass", "subclass")})
+        old_heads = cpu_state(heads)
+        optimizer = torch.optim.SGD([*encoder.block.parameters(), *heads.parameters()], lr=0.01)
+        encoder.block.train(encoder.train_block_mode)
+        embeddings = encoder.embed(activations)
+        targets = torch.tensor([0, 1])
+        loss = F.cross_entropy(heads["superclass"](embeddings), targets) + F.cross_entropy(heads["subclass"](embeddings), targets)
+        loss.backward()
+        optimizer.step()
+        changed = {name for name, tensor in encoder.model.state_dict().items() if not torch.equal(before[name], tensor)}
+        parameter_names = {name for name, tensor in encoder.model.named_parameters() if tensor.requires_grad}
+        # No prefix weights or BatchNorm buffers should have changed.
+        self.assertTrue(changed)
+        self.assertTrue(changed <= parameter_names)
+        self.assertTrue(all(name.startswith("layer4.1.") for name in parameter_names))
+        self.assertTrue(all(not torch.equal(old_heads[name], tensor) for name, tensor in heads.state_dict().items()))
+
     def test_training_retains_best_checkpoint_including_epoch_zero(self):
         import torch
         from nndl.finetuning import configure_last_block, prefix_tokens, fit, probabilities

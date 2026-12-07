@@ -1,6 +1,11 @@
-"""Fine-tune CLIP's last vision block, starting from verified frozen heads."""
+"""Fine-tune the last encoder block, starting from verified frozen heads."""
+
+from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from functools import partial
 import hashlib
 from importlib.metadata import version
 import json
@@ -9,23 +14,40 @@ from pathlib import Path
 import tempfile
 import time
 import tomllib
+from typing import Any, TYPE_CHECKING, cast
 
 from PIL import Image
 
 from nndl.evaluation import evaluate_predictions
-from nndl.features import load_feature_config, verified_rows
+from nndl.features import FeatureConfig, load_feature_cache, load_feature_config, load_resnet18_checkpoint, verified_rows
 from nndl.novelty import calibrated_probabilities, fit_score_calibrator
 from nndl.runtime import select_device
 from nndl.tables import read_csv
 from nndl.training import LEVELS, REQUIRED, prediction_payload, validate_partitions
-from nndl.training_config import load_training_config
+from nndl.training_config import TrainingConfig, load_training_config
+
+if TYPE_CHECKING:
+    from torch import Tensor, device as Device
+    from torch.nn import Module, ModuleDict
+    from transformers import CLIPVisionModelWithProjection
 
 
-def sha(path):
+@dataclass(frozen=True)
+class FinalBlockEncoder:
+    model: Module
+    block: Module
+    preprocess: Callable[[list[Image.Image]], Tensor]
+    prefix: Callable[[Tensor], Tensor]
+    embed: Callable[[Tensor], Tensor]
+    processor_settings: dict[str, object]
+    train_block_mode: bool = True
+
+
+def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def load_config(path):
+def load_config(path: Path) -> tuple[dict[str, Path], dict[str, Any], dict[str, str], TrainingConfig, FeatureConfig]:
     path = path.resolve()
     with path.open("rb") as source:
         config = tomllib.load(source)
@@ -61,18 +83,18 @@ def load_config(path):
     if any(not isinstance(v, str) or not v or Path(v).name != v or v in {".", ".."} for v in names.values()) or len(set(names.values())) != len(names):
         raise ValueError("Output filenames must be simple and distinct.")
     if not features.normalize:
-        raise ValueError("This comparison requires normalized CLIP features.")
+        raise ValueError("This comparison requires normalized frozen features.")
     settings["selection_criterion"] = selection["criterion"]
     return paths, settings, names, base, features
 
 
-def configure_last_block(model):
+def configure_last_block(model: CLIPVisionModelWithProjection) -> None:
     """Freeze the prefix, projection and norms; unfreeze exactly the final block."""
     model.eval().requires_grad_(False)
     model.vision_model.encoder.layers[-1].requires_grad_(True)
 
 
-def prefix_tokens(model, pixels):
+def prefix_tokens(model: CLIPVisionModelWithProjection, pixels: Tensor) -> Tensor:
     """Cache only the frozen computation; no augmentation/dropout is used."""
     vision = model.vision_model
     hidden = vision.pre_layrnorm(vision.embeddings(pixels))
@@ -81,14 +103,61 @@ def prefix_tokens(model, pixels):
     return hidden
 
 
-def last_block_features(model, tokens):
+def last_block_features(model: CLIPVisionModelWithProjection, tokens: Tensor) -> Tensor:
     import torch.nn.functional as F
     vision = model.vision_model
     hidden = vision.encoder.layers[-1](tokens, attention_mask=None, causal_attention_mask=None)[0]
     return F.normalize(model.visual_projection(vision.post_layernorm(hidden[:, 0, :])), dim=1)
 
 
-def encode_prefix(rows, features, model, processor, device, batch_size):
+def load_clip_encoder(features: FeatureConfig, device: Device) -> FinalBlockEncoder:
+    from transformers import CLIPImageProcessor, CLIPVisionModelWithProjection
+
+    processor = CLIPImageProcessor.from_pretrained(
+        features.model_name, revision=features.revision, cache_dir=str(features.model_cache), local_files_only=True,
+    )
+    model = CLIPVisionModelWithProjection.from_pretrained(
+        features.model_name, revision=features.revision, cache_dir=str(features.model_cache), local_files_only=True,
+        use_safetensors=False, weights_only=True, attn_implementation="eager",
+    )
+    # Transformers wraps .to, but the unquantized model has the usual Module interface.
+    cast("Module", model).to(device)
+    configure_last_block(model)
+
+    def preprocess(images: list[Image.Image]) -> Tensor:
+        return processor(images=images, return_tensors="pt")["pixel_values"]
+
+    return FinalBlockEncoder(
+        model, model.vision_model.encoder.layers[-1], preprocess, partial(prefix_tokens, model),
+        partial(last_block_features, model), processor.to_dict(),
+    )
+
+
+def load_resnet_encoder(features: FeatureConfig, device: Device) -> FinalBlockEncoder:
+    import torch
+    from torch.nn import Sequential, functional as F
+
+    model, processor, preprocessing = load_resnet18_checkpoint(replace(features, local_files_only=True))
+    model.to(device).eval().requires_grad_(False)
+    last_block = model.layer4[-1].requires_grad_(True)
+    # Cache activations up to the last residual block.
+    prefix = Sequential(
+        model.conv1, model.bn1, model.relu, model.maxpool, model.layer1, model.layer2, model.layer3, model.layer4[:-1],
+    ).eval()
+
+    def preprocess(images: list[Image.Image]) -> Tensor:
+        return torch.stack([processor(image) for image in images])
+
+    def embed(activations: Tensor) -> Tensor:
+        pooled = model.avgpool(last_block(activations)).flatten(1)
+        return F.normalize(pooled, dim=1)
+
+    # Keep running BatchNorm statistics fixed, including inside the last block.
+    return FinalBlockEncoder(model, last_block, preprocess, prefix, embed, preprocessing, train_block_mode=False)
+
+
+def encode_prefix(rows: list[dict[str, str]], features: FeatureConfig, encoder: FinalBlockEncoder,
+                  device: Device, batch_size: int) -> Tensor:
     import torch
     stored = []
     started = time.monotonic()
@@ -99,32 +168,39 @@ def encode_prefix(rows, features, model, processor, device, batch_size):
             for row in rows[offset:offset + batch_size]:
                 with Image.open(features.image_root / row["path"]) as image:
                     images.append(image.convert("RGB"))
-            pixels = processor(images=images, return_tensors="pt")["pixel_values"].to(device)
-            stored.append(prefix_tokens(model, pixels).cpu())
+            pixels = encoder.preprocess(images).to(device)
+            stored.append(encoder.prefix(pixels).cpu())
             if offset == 0 or offset // batch_size % 20 == 0:
                 done = min(offset + batch_size, len(rows))
                 print(f"Frozen prefix {done}/{len(rows)}; elapsed {time.monotonic()-started:.0f}s", flush=True)
     return torch.cat(stored)
 
 
-def probabilities(model, heads, tokens, device, batch_size):
+def probabilities(model: FinalBlockEncoder | CLIPVisionModelWithProjection, heads: ModuleDict, tokens: Tensor,
+                  device: Device, batch_size: int) -> dict[str, Tensor]:
     import torch
-    model.eval()
+    if isinstance(model, FinalBlockEncoder):
+        model.model.eval()
+        embed = model.embed
+    else:
+        model.eval()
+        embed = partial(last_block_features, model)
     heads.eval()
-    result = {level: [] for level in LEVELS}
+    result: dict[str, list[Tensor]] = {level: [] for level in LEVELS}
     with torch.no_grad():
         for batch in tokens.split(batch_size):
-            features = last_block_features(model, batch.to(device))
+            features = embed(batch.to(device))
             for level in LEVELS:
                 result[level].append(heads[level](features).softmax(1))
     return {level: torch.cat(values) for level, values in result.items()}
 
 
-def cpu_state(module):
+def cpu_state(module: Module) -> dict[str, Tensor]:
     return {k: v.detach().cpu().clone() for k, v in module.state_dict().items()}
 
 
-def balanced_validation_stats(probs, rows, order, novel_id, calibration_settings, target_prior):
+def balanced_validation_stats(probs: Tensor, rows: list[dict[str, str]], order: list[str], novel_id: str,
+                              calibration_settings: dict[str, Any], target_prior: float) -> dict[str, float]:
     """Equal weight for known-label accuracy and unknown rejection, using validation only."""
     import torch
     flags = torch.tensor([r["target_subclass_index"] == novel_id for r in rows], device=probs.device)
@@ -138,14 +214,27 @@ def balanced_validation_stats(probs, rows, order, novel_id, calibration_settings
     return {"known_subclass_accuracy": known, "novel_subclass_detection": novel, "balanced_accuracy": (known+novel)/2}
 
 
-def selection_key(stats, criterion):
+def selection_key(stats: dict[str, float], criterion: str) -> tuple[float, ...]:
     """Minimize; loss breaks balanced-accuracy ties without consulting evaluation."""
     if criterion == "balanced_accuracy":
         return (-stats["balanced_accuracy"], stats["known_calibration_loss"])
     return (stats["known_calibration_loss"],)
 
 
-def fit(model, heads, tokens, rows, calibration_tokens, calibration_rows, orders, novel, settings, base_settings, device, calibration_settings=None):
+def fit(
+    model: FinalBlockEncoder | CLIPVisionModelWithProjection,
+    heads: ModuleDict,
+    tokens: Tensor,
+    rows: list[dict[str, str]],
+    calibration_tokens: Tensor,
+    calibration_rows: list[dict[str, str]],
+    orders: dict[str, list[str]],
+    novel: dict[str, str],
+    settings: dict[str, Any],
+    base_settings: dict[str, Any],
+    device: Device,
+    calibration_settings: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, float]], int]:
     import torch
     from torch.nn import functional as F
     maps = {level: {label: i for i, label in enumerate(orders[level])} for level in LEVELS}
@@ -159,17 +248,22 @@ def fit(model, heads, tokens, rows, calibration_tokens, calibration_rows, orders
     if criterion == "balanced_accuracy" and calibration_settings is None:
         raise ValueError("Balanced selection requires calibration optimizer settings.")
 
-    def validation_stats():
+    def validation_stats() -> dict[str, float]:
         probs = probabilities(model, heads, calibration_tokens, device, settings["batch_size"])
         loss = sum(base_settings[f"{level}_loss_weight"] * F.nll_loss(probs[level][masks[level]].clamp_min(1e-12).log(), cal_y[level]).item() for level in LEVELS)
         if not math.isfinite(loss):
             raise ValueError("Nonfinite calibration loss.")
-        stats = {"known_calibration_loss": loss}
-        if criterion == "balanced_accuracy":
+        stats: dict[str, float] = {"known_calibration_loss": float(loss)}
+        if criterion == "balanced_accuracy" and calibration_settings is not None:
             stats.update(balanced_validation_stats(probs["subclass"], calibration_rows, orders["subclass"], novel["subclass"], calibration_settings, settings["target_novel_prior"]))
         return stats
 
-    block = model.vision_model.encoder.layers[-1]
+    if isinstance(model, FinalBlockEncoder):
+        block, embed, train_block_mode = model.block, model.embed, model.train_block_mode
+    else:
+        block = model.vision_model.encoder.layers[-1]
+        embed = partial(last_block_features, model)
+        train_block_mode = True
     optimizer = torch.optim.AdamW([
         {"params": block.parameters(), "lr": settings["encoder_learning_rate"]},
         {"params": heads.parameters(), "lr": settings["head_learning_rate"]},
@@ -178,17 +272,21 @@ def fit(model, heads, tokens, rows, calibration_tokens, calibration_rows, orders
     initial = validation_stats()
     best_key, best_epoch, stale = selection_key(initial, criterion), 0, 0
     best_block, best_heads = cpu_state(block), cpu_state(heads)
-    history = [{"epoch": 0, **initial}]
+    history: list[dict[str, float]] = [{"epoch": 0, **initial}]
     print(f"Frozen starting checkpoint: {initial}; selection={criterion}", flush=True)
     for epoch in range(1, settings["epochs"] + 1):
         start = time.monotonic()
-        block.train()
+        block.train(train_block_mode)
         heads.train()
         total = 0.0
         for indices in torch.randperm(len(tokens), generator=generator).split(settings["batch_size"]):
             optimizer.zero_grad(set_to_none=True)
-            x = last_block_features(model, tokens[indices].to(device))
-            loss = sum(base_settings[f"{level}_loss_weight"] * F.cross_entropy(heads[level](x), targets[level][indices.to(device)]) for level in LEVELS)
+            x = embed(tokens[indices].to(device))
+            batch_targets = {level: targets[level][indices.to(device)] for level in LEVELS}
+            loss = (
+                F.cross_entropy(heads["superclass"](x), batch_targets["superclass"]) * base_settings["superclass_loss_weight"]
+                + F.cross_entropy(heads["subclass"](x), batch_targets["subclass"]) * base_settings["subclass_loss_weight"]
+            )
             if not torch.isfinite(loss):
                 raise ValueError("Nonfinite training loss.")
             loss.backward()
@@ -210,9 +308,29 @@ def fit(model, heads, tokens, rows, calibration_tokens, calibration_rows, orders
     return history, best_epoch
 
 
-def run(config_path):
+def verify_resnet_baseline(features: FeatureConfig, feature_sha256: str, encoder: FinalBlockEncoder,
+                           rows: list[dict[str, str]], activations: Tensor, device: Device, batch_size: int) -> float:
     import torch
-    from transformers import CLIPImageProcessor, CLIPVisionModelWithProjection
+
+    matrix, paths, metadata = load_feature_cache(features.output_directory, features.features_name, features.metadata_name)
+    if metadata["features_sha256"] != feature_sha256:
+        raise ValueError("Feature cache differs from the one used to train the baseline heads.")
+    by_path = {path: i for i, path in enumerate(paths)}
+    max_error = 0.0
+    # Check that splitting the network at the last block preserves epoch-zero features.
+    with torch.no_grad():
+        for offset, batch in enumerate(activations.split(batch_size)):
+            start = offset * batch_size
+            expected = torch.from_numpy(matrix[[by_path[row["path"]] for row in rows[start:start + len(batch)]]])
+            actual = encoder.embed(batch.to(device)).cpu()
+            if not torch.allclose(actual, expected, atol=5e-5, rtol=1e-4):
+                raise ValueError("Epoch-zero ResNet-18 features differ from the frozen feature cache.")
+            max_error = max(max_error, (actual - expected).abs().max().item())
+    return max_error
+
+
+def run(config_path: Path) -> dict[str, Any]:
+    import torch
 
     paths, settings, names, base, features = load_config(config_path)
     output = paths["output_directory"]
@@ -230,6 +348,7 @@ def run(config_path):
     identity = metadata["feature_identity"]
     if identity["model"] != features.model_name or identity["revision"] != features.revision or identity["manifest_sha256"] != sha(features.manifest):
         raise ValueError("Baseline encoder/audit identity differs.")
+    is_resnet = features.model_name == "resnet18"
     audit = verified_rows(features)
     audit_paths = [row["path"] for row in audit]
     groups = {key: read_csv(base.paths[key], REQUIRED) for key in ["train", "calibration"]}
@@ -242,54 +361,70 @@ def run(config_path):
         raise ValueError("Baseline checkpoint label order differs.")
     device = select_device(base.training["device"])
     torch.manual_seed(base.training["seed"])
-    options = dict(revision=features.revision, cache_dir=str(features.model_cache), local_files_only=True)
-    processor = CLIPImageProcessor.from_pretrained(features.model_name, **options)
-    model = CLIPVisionModelWithProjection.from_pretrained(features.model_name, use_safetensors=False, weights_only=True, attn_implementation="eager", **options).to(device)
-    configure_last_block(model)
+    encoder = load_resnet_encoder(features, device) if is_resnet else load_clip_encoder(features, device)
     heads = torch.nn.ModuleDict({level: torch.nn.Linear(checkpoint["feature_dimension"], len(orders[level])) for level in LEVELS}).to(device)
     heads.load_state_dict(checkpoint["state_dict"])
-    print(f"Device: {device}; trainable encoder parameters: {sum(p.numel() for p in model.parameters() if p.requires_grad):,}", flush=True)
-    tokens = {key: encode_prefix(rows, features, model, processor, device, settings["batch_size"]) for key, rows in groups.items()}
-    frozen_block = cpu_state(model.vision_model.encoder.layers[-1])
+    print(f"Device: {device}; trainable encoder parameters: {sum(p.numel() for p in encoder.block.parameters()):,}", flush=True)
+    tokens = {key: encode_prefix(rows, features, encoder, device, settings["batch_size"]) for key, rows in groups.items()}
+    baseline_error: float | None = None
+    if is_resnet:
+        baseline_error = verify_resnet_baseline(
+            features, metadata["feature_sha256"], encoder, groups["calibration"], tokens["calibration"],
+            device, settings["batch_size"],
+        )
+        print(f"Epoch-zero calibration features match the cache (max absolute difference {baseline_error:.2e})", flush=True)
+    frozen_block = cpu_state(encoder.block)
     frozen_heads = cpu_state(heads)
 
-    def calibrate(probs):
+    def calibrate(probs: dict[str, Tensor]) -> dict[str, Any]:
         flags = torch.tensor([r["target_subclass_index"] == novel["subclass"] for r in groups["calibration"]], device=device)
         return fit_score_calibrator(1-probs["subclass"].max(1).values, flags, **base.calibration, target_novel_prior=settings["target_novel_prior"], method="monotone_logistic_max_softmax")
 
-    frozen_cal = calibrate(probabilities(model, heads, tokens["calibration"], device, settings["batch_size"]))
-    history, best_epoch = fit(model, heads, tokens["train"], groups["train"], tokens["calibration"], groups["calibration"], orders, novel, settings, base.training, device, calibration_settings=base.calibration)
-    novelty = calibrate(probabilities(model, heads, tokens["calibration"], device, settings["batch_size"]))
+    frozen_cal = calibrate(probabilities(encoder, heads, tokens["calibration"], device, settings["batch_size"]))
+    history, best_epoch = fit(encoder, heads, tokens["train"], groups["train"], tokens["calibration"], groups["calibration"], orders, novel, settings, base.training, device, calibration_settings=base.calibration)
+    novelty = calibrate(probabilities(encoder, heads, tokens["calibration"], device, settings["batch_size"]))
     # Keep evaluation labels unavailable until checkpoint and both calibrators are fixed.
     groups["evaluation"] = read_csv(base.paths["evaluation"], REQUIRED)
     validate_partitions(groups, audit, audit_paths, novel)
-    evaluation_tokens = encode_prefix(groups["evaluation"], features, model, processor, device, settings["batch_size"])
-    fine_probs = probabilities(model, heads, evaluation_tokens, device, settings["batch_size"])
-    fine_state = cpu_state(model)
+    evaluation_tokens = encode_prefix(groups["evaluation"], features, encoder, device, settings["batch_size"])
+    fine_probs = probabilities(encoder, heads, evaluation_tokens, device, settings["batch_size"])
+    fine_state = cpu_state(encoder.model)
     fine_heads = cpu_state(heads)
-    model.vision_model.encoder.layers[-1].load_state_dict(frozen_block)
+    encoder.block.load_state_dict(frozen_block)
     heads.load_state_dict(frozen_heads)
-    frozen_probs = probabilities(model, heads, evaluation_tokens, device, settings["batch_size"])
+    frozen_probs = probabilities(encoder, heads, evaluation_tokens, device, settings["batch_size"])
     payloads = {
         "predictions": prediction_payload(groups["evaluation"], orders, fine_probs, novel, novelty),
         "closed_predictions": prediction_payload(groups["evaluation"], orders, fine_probs, novel),
         "frozen_predictions": prediction_payload(groups["evaluation"], orders, frozen_probs, novel, frozen_cal),
     }
-    outputs = dict(payloads)
+    outputs: dict[str, Any] = dict(payloads)
     for prefix in ["", "closed_", "frozen_"]:
-        outputs[prefix+"metrics"] = evaluate_predictions(groups["evaluation"], groups["train"], payloads[prefix+"predictions"], **base.labels)
+        outputs[prefix+"metrics"] = evaluate_predictions(
+            groups["evaluation"], groups["train"], payloads[prefix+"predictions"],
+            novel_superclass_index=novel["superclass"], novel_subclass_index=novel["subclass"],
+        )
+    source_package = "torchvision" if is_resnet else "transformers"
+    block_note = (
+        "Only the final residual block and heads change. BatchNorm running statistics stay fixed."
+        if is_resnet else
+        "Post-layernorm and visual projection remain frozen; only the final transformer block and heads change."
+    )
     outputs.update(history=history, calibration={"finetuned": novelty, "frozen": frozen_cal}, metadata={
-        "protocol": "clip_final_block_from_frozen_heads", "device": str(device), "best_epoch": best_epoch,
+        "protocol": f"{features.model_name if is_resnet else 'clip'}_final_block_from_frozen_heads",
+        "device": str(device), "best_epoch": best_epoch,
         "settings": settings, "seed": base.training["seed"], "feature_identity": identity,
-        "processor": processor.to_dict(), "label_order": orders,
+        "processor": encoder.processor_settings, "label_order": orders,
         "baseline_checkpoint_sha256": sha(checkpoint_path), "config_sha256": sha(config_path),
         "baseline_config_sha256": sha(paths["baseline_config"]),
         "input_sha256": {k: sha(v) for k, v in base.paths.items() if k != "output_directory"},
-        "code_sha256": {name: sha(Path(__file__).with_name(name)) for name in ["finetuning.py", "training.py", "novelty.py", "evaluation.py", "runtime.py"]},
-        "versions": {p: version(p) for p in ["torch", "transformers", "numpy", "Pillow"]},
-        "trainable_encoder_names": [k for k, p in model.named_parameters() if p.requires_grad],
-        "limitations": ["Exploratory comparison on a previously inspected class split.", "Warm-started from frozen heads; epoch zero can win validation selection.", "Novel prior is an assumption; superclass rejection is disabled.", "Deterministic checkpoint preprocessing; no training augmentation.", "Post-layernorm and visual projection remain frozen; only the final transformer block and heads change."],
+        "code_sha256": {name: sha(Path(__file__).with_name(name)) for name in ["finetuning.py", "features.py", "training.py", "novelty.py", "evaluation.py", "runtime.py"]},
+        "versions": {p: version(p) for p in ["torch", source_package, "numpy", "Pillow"]},
+        "trainable_encoder_names": [k for k, p in encoder.model.named_parameters() if p.requires_grad],
+        "limitations": ["Exploratory comparison on a previously inspected class split.", "Warm-started from frozen heads; epoch zero can win validation selection.", "Novel prior is an assumption; superclass rejection is disabled.", "Deterministic checkpoint preprocessing; no training augmentation.", block_note],
     })
+    if baseline_error is not None:
+        outputs["metadata"]["epoch_zero_feature_max_abs_error"] = baseline_error
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".finetuning-") as temporary:
         staging = Path(temporary)
@@ -307,7 +442,7 @@ def run(config_path):
     return outputs["metrics"]
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
     args = parser.parse_args()

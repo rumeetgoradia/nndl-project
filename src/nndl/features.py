@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from torch import Tensor, device as Device
     from torch.fx import GraphModule
     from torch.nn import Module
+    from torchvision.models.resnet import ResNet
     from torchvision.transforms._presets import ImageClassification
     from transformers import CLIPImageProcessor, CLIPVisionModelWithProjection
 
@@ -118,10 +119,9 @@ def verified_rows(config: FeatureConfig, limit: int = 0) -> list[dict[str, str]]
     return rows
 
 
-def load_resnet18(config: FeatureConfig) -> tuple[GraphModule, ImageClassification, dict[str, object]]:
+def load_resnet18_checkpoint(config: FeatureConfig) -> tuple[ResNet, ImageClassification, dict[str, object]]:
     import torch
     from torchvision.models import ResNet18_Weights, resnet18
-    from torchvision.models.feature_extraction import create_feature_extractor
 
     weights = ResNet18_Weights[config.revision]
     checkpoint = config.model_cache / Path(urlparse(weights.url).path).name
@@ -137,8 +137,6 @@ def load_resnet18(config: FeatureConfig) -> tuple[GraphModule, ImageClassificati
 
     model = resnet18(weights=None)
     model.load_state_dict(torch.load(checkpoint, map_location="cpu", weights_only=True))
-    # The flatten node returns the 512 pooled features before the classifier.
-    encoder = create_feature_extractor(model, return_nodes={"flatten": "embedding"})
     processor: ImageClassification = weights.transforms()
     preprocessing: dict[str, object] = {
         "resize_size": processor.resize_size,
@@ -148,6 +146,15 @@ def load_resnet18(config: FeatureConfig) -> tuple[GraphModule, ImageClassificati
         "antialias": processor.antialias,
         "interpolation": processor.interpolation.value,
     }
+    return model, processor, preprocessing
+
+
+def load_resnet18(config: FeatureConfig) -> tuple[GraphModule, ImageClassification, dict[str, object]]:
+    from torchvision.models.feature_extraction import create_feature_extractor
+
+    model, processor, preprocessing = load_resnet18_checkpoint(config)
+    # The flatten node returns the 512 pooled features before the classifier.
+    encoder = create_feature_extractor(model, return_nodes={"flatten": "embedding"})
     return encoder, processor, preprocessing
 
 

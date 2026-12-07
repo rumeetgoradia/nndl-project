@@ -857,6 +857,35 @@ pretrained encoder. This follow-up adds configurations and results; it does not
 change the training runner or dependencies.
 
 
+## ResNet-18 final-block fine-tuning
+
+```sh
+uv run --extra ml --locked nndl-finetune --config configs/finetune_resnet18_balanced.toml
+uv run --extra ml --locked nndl-finetune --config configs/finetune_resnet18_balanced_split43.toml
+```
+
+The runs start from the verified frozen heads. They update the last ResNet
+residual block and both heads while keeping BatchNorm running statistics fixed.
+The prefix activations are cached in memory, and the reconstructed epoch-zero
+features are checked against the frozen cache before training. The runs use the
+same optimizer settings, epoch limit, patience, and balanced validation selection
+as the first CLIP balanced-selection recipe. Both use equal-prior calibration.
+
+| Split | Checkpoint | Familiar subclass accuracy | Novel subclass detection | Mean | Subclass cross-entropy |
+|---|---|---:|---:|---:|---:|
+| 42 | Frozen | 78.39% | 67.08% | 72.73% | 0.6167 |
+| 42 | Selected epoch 2 | 83.07% | 61.82% | 72.45% | 0.6108 |
+| 43 | Selected epoch 0 (frozen) | 78.08% | 70.30% | 74.19% | 0.5756 |
+
+On split 42, mean validation accuracy rose from 76.09% to 76.25%. The selected
+checkpoint improved familiar recognition and slightly lowered cross-entropy
+on evaluation, while novel detection and mean accuracy fell. On split 43,
+validation retained the frozen checkpoint. These two runs give mixed results
+for final-block adaptation.
+
+The local MPS runs are in `artifacts/runs/resnet18_last_block_balanced_seed42/`
+and `artifacts/runs/resnet18_last_block_balanced_split43/`.
+
 ## Report draft and submission work
 
 A five-page working draft is in `report/draft.tex`, including model equations,
