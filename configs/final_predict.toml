@@ -1,0 +1,19 @@
+[paths]
+model_directory = "../artifacts/runs/final_clip_all_classes"
+features_config = "features_test.toml"
+example_predictions = "../data/raw/example_test_predictions.csv"
+output_directory = "../artifacts/predictions/final_clip_all_classes"
+
+[inference]
+device = "auto"
+batch_size = 256
+
+[inputs]
+checkpoint = "heads.pt"
+metadata = "run_metadata.json"
+
+[outputs]
+predictions = "predictions.json"
+labels_csv = "predictions.csv"
+coverage = "coverage.json"
+metadata = "inference_metadata.json"

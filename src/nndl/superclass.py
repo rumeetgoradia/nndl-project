@@ -67,7 +67,16 @@ def model_outputs(method, model, features, parents, batch_size, temperatures=Non
 def superclass_payload(rows, orders, probabilities, coarse_scores, fine_scores, gate, fine_calibration, novel_ids, reject_superclass=True):
     """Explicit hierarchical decisions; score-smoothed probabilities for CE analysis."""
     import torch
-    q_super = torch.sigmoid((coarse_scores - gate["threshold"]) / gate["width"]) if reject_superclass else torch.zeros_like(coarse_scores)
+    if not reject_superclass:
+        q_super = torch.zeros_like(coarse_scores)
+    elif gate.get("probability_method", "sigmoid") == "score_ratio":
+        # Anchor ideal known-class confidence (score zero) to zero novel mass.
+        # The positive threshold is the 50% crossing; this remains a heuristic.
+        q_super = coarse_scores / (coarse_scores + gate["threshold"]).clamp_min(1e-12)
+    elif gate.get("probability_method", "sigmoid") == "sigmoid":
+        q_super = torch.sigmoid((coarse_scores - gate["threshold"]) / gate["width"])
+    else:
+        raise ValueError("Unknown superclass probability method.")
     q_fine = novelty_probability(fine_scores, fine_calibration)
     coarse_probabilities = torch.cat([(1 - q_super).unsqueeze(1) * probabilities["superclass"], q_super.unsqueeze(1)], 1)
     conditional_fine = torch.cat([(1 - q_fine).unsqueeze(1) * probabilities["subclass"], q_fine.unsqueeze(1)], 1)

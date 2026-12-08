@@ -19,6 +19,7 @@ nndl-prototypes = "nndl.prototypes:main"
 nndl-rejection = "nndl.rejection:main"
 nndl-superclass = "nndl.superclass:main"
 nndl-finetune = "nndl.finetuning:main"
+nndl-final = "nndl.final_model:main"
 
 [build-system]
 requires = ["setuptools>=68"]

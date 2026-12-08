@@ -156,7 +156,7 @@ novel rejection. Explicit cutoff labels determine accuracy; their probability
 vectors still determine CE.
 
 \paragraph{Coarse gate.}
-Whole-superclass folds use one minus maximum coarse softmax or coarse cosine.
+The local whole-superclass folds use one minus maximum coarse softmax or coarse cosine.
 A cutoff retains at least 95\% of familiar calibration images; retention does not
 imply correct classification. Rejection forces both labels to novel. Otherwise,
 fine predictions are restricted to children of the selected parent. A sigmoid
@@ -177,6 +177,27 @@ final-block runs retain the original balanced-selection settings and starting
 heads, recomputing only sampled variants through the frozen prefix each epoch.
 This avoids storing all variants' large activations. No evaluation score selects
 an augmentation recipe or cutoff for this comparison.
+
+\subsection{Final all-class refit}
+We chose frozen CLIP heads without augmentation as a simple deployment
+configuration; no adaptation recipe consistently improved our local trade-off.
+The final heads train on all 6,288 labeled images and all 87 subclasses for 97
+epochs, the mean of the original selected epochs 96 and 98, using the same
+optimizer settings. No labeled validation partition remains for this model.
+Rejection transfers from 3,087 calibration prediction occurrences pooled across
+the original class-holdout heads, including 2,297 novel-subclass occurrences.
+Some images occur in both proxy partitions; these are not independent samples.
+Proxy subclass scores use the same parent routing as deployment, and their map
+assumes a 50\% novel prior. A known-only coarse cutoff retains 95\% of pooled
+familiar superclass occurrences.
+
+For deployment probabilities, coarse novel mass is $q_s=r_s/(r_s+t)$, where
+$r_s$ is one minus maximum coarse softmax and $t$ the transferred cutoff. Unlike
+the local-study sigmoid, this heuristic gives zero novel mass at perfect known
+confidence and 50\% at a positive cutoff. An unlabeled sanity check motivated this
+anchor; no cutoff was retuned on test data. Transfer from 57 known subclasses per
+proxy to 87 final subclasses is unvalidated. We prepared labels and probabilities
+for 11,180 downloaded test images, without claiming test accuracy or CE.
 
 \section{Results and analysis}
 \subsection{Rejection and encoder choice}
@@ -295,8 +316,9 @@ The supplied notebook is a CNN demo rather than the official CLIP implementation
 The example lists 12,377 filenames, but the test archive contains 11,180 images;
 1,197 names lack images, and probability submission columns are unspecified.
 Consequently, we report local comparisons, not an official baseline improvement.
-The proposal's final all-class refit and hidden-test export were not performed;
-rejection-calibration transfer after refitting remains an open issue.
+The all-class refit and internal test export are complete, but rejection-calibration
+transfer after refitting remains unvalidated. Official submission awaits a confirmed
+schema and filename list; missing images receive no fabricated predictions.
 
 Our principal finding is that familiar classification, novel rejection, and
 probability quality are distinct objectives. Frozen features provide strong
@@ -313,7 +335,7 @@ label order, checkpoints, predictions, metrics, hashes, and dependency versions.
 Device selection supports CUDA, MPS, and CPU; our runs use local MPS. CLIP tables
 are generated from saved metric files with source checksums; ResNet summaries
 come from Emma's recorded runs. Split, data-integrity, training, and report checks
-pass 66 tests. Tracked tables allow PDF rebuilding without distributing raw data
+pass 70 tests. Tracked tables allow PDF rebuilding without distributing raw data
 or weights. Rumeet developed the shared data/evaluation pipeline and conducted the
 CLIP experiments. Emma extended the pipeline to ResNet-18, conducted its head,
 prototype, rejection, fine-tuning, and augmentation experiments, and implemented

@@ -13,7 +13,8 @@ CLIP. The latest conservative recipe is documented below. The frozen ResNet-18
 heads have local results on both subclass splits with empirical- and equal-prior
 calibration. The final CLIP augmentation comparison is complete, with small mixed
 effects on frozen heads and no validation-selected fine-tuning improvement. The
-completed local-study report is in `report/main.tex`.
+completed report is in `report/main.tex`. The final all-class model and internal
+test predictions are now prepared; official scoring remains pending.
 
 Dataset link from the competition handout:
 <https://drive.google.com/drive/folders/1pu04H7-4pCamLKD3MyeybogXIZ2uZcgx?usp=sharing>
@@ -1005,8 +1006,8 @@ The outputs are in the run directories specified in the four configs.
 The report in `report/main.tex` covers the completed local study, with abstract,
 related work, model equations, protocols, both encoders, fine-tuning, augmentation,
 error analysis, conclusions, limitations, and contributions. Its main text fits the
-recommended 4–6 pages, followed by references. The planned all-class refit and
-official-test export remain unperformed and are explicitly disclosed. The results are not an official leaderboard
+recommended 4–6 pages, followed by references. The all-class refit and internal test export are complete; official evaluation
+and rejection-calibration transfer remain unvalidated and are explicitly disclosed. The results are not an official leaderboard
 comparison. Build the PDF without data or model artifacts using the tracked tables:
 
 ```sh
@@ -1039,10 +1040,10 @@ Immediate remaining tasks:
 2. Obtain the official CLIP baseline implementation and leaderboard instructions.
 3. Clarify the 1,197 example filenames absent from the test archive, output ordering,
    class/probability columns, and whether hard labels accompany probabilities.
-4. Decide how to calibrate rejection after retraining on all 87 subclasses; the
-   held-out-subclass experiments alone do not settle this transfer question.
-5. Train the final selected model, implement official-format inference/export,
-   and verify filenames, label order, probabilities, and hierarchy decisions.
+4. Final refit completed: proxy calibration is transferred with explicit assumptions;
+   assess it on official labels if evaluation becomes available.
+5. Adapt the completed internal test export to the confirmed official schema and
+   authoritative image list, without fabricating predictions for missing images.
 6. Package the report and reproducible code for submission; resolve any new official
    evaluation information before adding claims or results.
 
@@ -1147,8 +1148,84 @@ because both selected frozen epoch zero, which is stated explicitly in the text.
 The title now reflects both encoders. Source: `report/main.tex`; build command:
 `make -C report pdf`; deliverable: `output/pdf/report.pdf` (ignored by Git).
 
-This is a finished write-up of the local study, not a claim that the official
-competition evaluation or proposal's final all-class refit/export has happened.
-The report records these scope limitations and the unresolved test-file/schema
-issue directly. Earlier run details and all experiment configurations remain
+The report distinguishes local evaluation evidence and the completed all-class
+refit/internal export from the still-unavailable official competition evaluation.
+The final-refit section now documents completed training, internal inference,
+proxy-calibration transfer, and the unresolved test-file/schema issue. Earlier run details and all experiment configurations remain
 available above and in the repository.
+
+
+## Final all-class model and test inference
+
+The final configuration is frozen CLIP with two linear heads, no augmentation,
+and the existing AdamW settings. This is a pragmatic simple choice supported by
+the lack of consistent adaptation gains, not an untouched-validation winner or
+a claim that one method dominates every split. All 6,288 original labeled images
+train the heads, covering all three superclasses and all 87 mapped subclasses.
+The fixed 97-epoch budget is the mean of the original frozen-head selected epochs
+(96 and 98). There is no early stopping or final-model validation set after refit;
+training loss is not evidence of generalization.
+
+```sh
+uv sync --extra ml --locked
+uv run --extra ml --locked nndl-final train --config configs/final_train.toml
+uv run --extra ml --locked nndl-features --config configs/features_test.toml
+uv run --extra ml --locked nndl-final predict --config configs/final_predict.toml
+```
+
+The original audit, feature cache, split manifests, and frozen-head proxy runs must
+already exist (earlier reproduction commands above). Each new output directory
+must not exist. The pretrained encoder is unchanged; the final checkpoint bundles
+CPU head weights, label order and names, hierarchy, encoder identity, calibration,
+and training-image hashes. All paths, filenames, device, training settings, proxy
+source configurations, prior, and coarse acceptance are configurable.
+
+Calibration transfer is explicit:
+
+- Only the saved proxy models' calibration partitions fit rejection rules; their
+  evaluation partitions and test labels are not read for this step.
+- The two proxies contribute 3,087 prediction occurrences, 2,297 from subclasses
+  absent from their respective proxy training sets. Overlapping images can occur
+  twice under different proxy models; this is not an independent sample count.
+- Known superclass argmax routes subclass logits through its children, consistently
+  for proxy calibration and final inference. A monotone novelty map uses routed
+  `1 - max-softmax`, with the same assumed 50% novel prior as our balanced runs.
+- A coarse score cutoff retains at least 95% of proxy familiar-superclass examples.
+  Deployment uses `score / (score + cutoff)` for heuristic novel mass: zero at
+  ideal known confidence and 50% at a positive cutoff. This avoids the initial
+  sigmoid smoother's excessive novel mass at score zero. The inherited cutoff,
+  fine calibration, training settings, and hard decisions are unchanged by that
+  probability-mapping correction. Earlier diagnostic outputs are preserved under
+  directories suffixed `_initial_smoother`.
+- This is a transfer assumption: 57 known subclasses per proxy become 87 in the
+  final classifier. Final-head confidence distributions change. Neither the
+  transferred fine mapping nor coarse probabilities are validated as posterior
+  probabilities for the final model. No accuracy or cross-entropy is claimed for
+  its unlabeled test predictions.
+
+Final artifacts (all ignored by Git):
+
+- `artifacts/runs/final_clip_all_classes/`: `heads.pt`, `history.json`,
+  `calibration.json`, and `run_metadata.json`.
+- `artifacts/features/clip_test/`: features for all 11,180 downloaded test images.
+- `artifacts/predictions/final_clip_all_classes/`: `predictions.json` (explicit
+  probability label order and hard labels), `predictions.csv` (the sample's three
+  hard-label columns), `coverage.json`, and checksummed inference metadata.
+
+Hard decisions obey the hierarchy: rejecting a superclass forces the subclass to
+novel; an accepted known subclass belongs to the accepted superclass. Probability
+vectors are finite, nonnegative, and normalized at each level. Explicit hierarchical
+hard labels can differ from full probability argmax; the export records that
+policy and the number of disagreements. The distributions are separate level
+predictions, not a validated joint posterior over the taxonomy.
+
+The internal export covers exactly the 11,180 available test images. All are in
+the supplied example list, but 1,197 other example filenames have no downloaded
+image. They are listed in `coverage.json` and receive no fabricated prediction.
+The example only specifies hard-label columns, so this remains an internal export,
+not an asserted official submission file for probability scoring.
+
+New tests exercise full offline proxy fitting, all-class refit and reload, test
+inference, label coverage, normalized probabilities, hierarchy constraints,
+missing-file reporting, output protection, and corrupted-checkpoint rejection.
+The coarse probability anchor has a regression test. All 70 tests pass.

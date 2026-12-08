@@ -1,0 +1,39 @@
+[paths]
+features_config = "features.toml"
+data_config = "data.toml"
+output_directory = "../artifacts/runs/final_clip_all_classes"
+
+[sources]
+split42 = "train_heads.toml"
+split43 = "train_heads_split43.toml"
+
+[training]
+device = "auto"
+seed = 42
+# Mean of the original frozen-head selected epochs: (96 + 98) / 2.
+epochs = 97
+batch_size = 128
+learning_rate = 0.01
+weight_decay = 0.001
+superclass_loss_weight = 1.0
+subclass_loss_weight = 1.0
+
+[calibration]
+steps = 500
+learning_rate = 0.05
+weight_decay = 0.0001
+target_novel_prior = 0.5
+
+[gate]
+known_acceptance = 0.95
+probability_method = "score_ratio"
+
+[labels]
+novel_superclass_index = "3"
+novel_subclass_index = "87"
+
+[outputs]
+checkpoint = "heads.pt"
+history = "history.json"
+calibration = "calibration.json"
+metadata = "run_metadata.json"
