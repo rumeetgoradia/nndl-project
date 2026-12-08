@@ -26,6 +26,22 @@ class TrainingConfig:
     target_novel_prior: float | None = None
 
 
+def parse_augmentation(settings: dict, config_path: Path) -> AugmentationTrainingConfig:
+    """Shared schema for frozen-head and final-block augmentation experiments."""
+    if not isinstance(settings, dict) or set(settings) != {"features_config", "index", "probability"}:
+        raise ValueError("[augmentation] requires features_config, index, and probability.")
+    feature_path, index, probability = (settings[key] for key in ("features_config", "index", "probability"))
+    if not isinstance(feature_path, str) or not feature_path.strip():
+        raise ValueError("augmentation.features_config must be a nonempty path.")
+    if not isinstance(index, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", index):
+        raise ValueError("augmentation.index must be a simple index name.")
+    if type(probability) not in (int, float) or not 0 < probability <= 1:
+        raise ValueError("augmentation.probability must be greater than 0 and at most 1.")
+    return AugmentationTrainingConfig(
+        (config_path.resolve().parent / Path(feature_path).expanduser()).resolve(), index, float(probability),
+    )
+
+
 def load_training_config(path: Path) -> TrainingConfig:
     path = path.resolve()
     with path.open("rb") as source:
@@ -80,19 +96,7 @@ def load_training_config(path: Path) -> TrainingConfig:
         raise ValueError("calibration.target_novel_prior must be between 0 and 1.")
     augmentation = None
     if "augmentation" in document:
-        settings = document["augmentation"]
-        if not isinstance(settings, dict) or set(settings) != {"features_config", "index", "probability"}:
-            raise ValueError("[augmentation] requires features_config, index, and probability.")
-        feature_path, index, probability = (settings[key] for key in ("features_config", "index", "probability"))
-        if not isinstance(feature_path, str) or not feature_path.strip():
-            raise ValueError("augmentation.features_config must be a nonempty path.")
-        if not isinstance(index, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", index):
-            raise ValueError("augmentation.index must be a simple index name.")
-        if type(probability) not in (int, float) or not 0 < probability <= 1:
-            raise ValueError("augmentation.probability must be greater than 0 and at most 1.")
-        augmentation = AugmentationTrainingConfig(
-            (path.parent / Path(feature_path).expanduser()).resolve(), index, float(probability),
-        )
+        augmentation = parse_augmentation(document["augmentation"], path)
     return TrainingConfig(
         paths, document["training"], calibration, document["labels"], outputs, augmentation, prior,
     )

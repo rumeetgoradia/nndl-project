@@ -1,5 +1,5 @@
 {
-  "config_sha256": "f632a78626097d410d0ded1c788ea5e7161bc39e86af6b80ebf94a30ac0b28de",
+  "config_sha256": "771fbf5861b5379441151bc4e217c6fcbe1593dea1136f4b09ae2e033cb663e8",
   "sources": [
     {
       "path": "../artifacts/runs/rejection_seed42/heads_original_argmax_metrics.json",
@@ -104,6 +104,38 @@
     {
       "path": "../artifacts/runs/superclass_seed42/reptile/prototypes/metrics.json",
       "sha256": "a00aedfc22078b5e65fdf06a25b1298f724d915c74d30c8832f74dad658a6294"
+    },
+    {
+      "path": "../artifacts/runs/clip_original_control_seed42/metrics.json",
+      "sha256": "2b3c29182356c63399be2c95f235099b2ff6672ccca0df81fdbedb2b0eb43b51"
+    },
+    {
+      "path": "../artifacts/runs/clip_original_control_seed42/run_metadata.json",
+      "sha256": "2cfec27f1b4923c278c085bb7fe1b7b289d3883089e831865bd41255b6c2faf3"
+    },
+    {
+      "path": "../artifacts/runs/clip_augmented_seed42/metrics.json",
+      "sha256": "b113755bcbc3c37c230163e28075cae48fe2d8ec67263606098e6a8317200a8a"
+    },
+    {
+      "path": "../artifacts/runs/clip_augmented_seed42/run_metadata.json",
+      "sha256": "c9db640347e503c297c2f0bdbf046116d6aea7c15df91d47e85aa077944cf9dd"
+    },
+    {
+      "path": "../artifacts/runs/clip_original_control_split43/metrics.json",
+      "sha256": "76ec0da8c02ca5d088b2d47dc8dee50230c8505d4a1b3c0012fd765c77dc0470"
+    },
+    {
+      "path": "../artifacts/runs/clip_original_control_split43/run_metadata.json",
+      "sha256": "9f0ad5b79dc9dc92b2bce50d08ed55a44b9f7ca028959b77909d3ea790c0a02b"
+    },
+    {
+      "path": "../artifacts/runs/clip_augmented_split43/metrics.json",
+      "sha256": "e25737de415339c8e5ac1d513fe74ba0d92abd5cfc3e3c40e2147c943538497f"
+    },
+    {
+      "path": "../artifacts/runs/clip_augmented_split43/run_metadata.json",
+      "sha256": "1885f9544c3b1409c238609b51fc3ed97920e80d2b24f1596c669a5e786a4429"
     }
   ]
 }

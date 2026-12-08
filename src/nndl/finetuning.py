@@ -18,13 +18,14 @@ from typing import Any, TYPE_CHECKING, cast
 
 from PIL import Image
 
+from nndl.augmentation import VARIANTS
 from nndl.evaluation import evaluate_predictions
-from nndl.features import FeatureConfig, load_feature_cache, load_feature_config, load_resnet18_checkpoint, verified_rows
+from nndl.features import FeatureConfig, augmentation_rows, load_feature_cache, load_feature_config, load_resnet18_checkpoint, verified_rows, verify_image_rows
 from nndl.novelty import calibrated_probabilities, fit_score_calibrator
 from nndl.runtime import select_device
 from nndl.tables import read_csv
-from nndl.training import LEVELS, REQUIRED, prediction_payload, validate_partitions
-from nndl.training_config import TrainingConfig, load_training_config
+from nndl.training import LEVELS, REQUIRED, choose_training_views, prediction_payload, validate_partitions
+from nndl.training_config import TrainingConfig, load_training_config, parse_augmentation
 
 if TYPE_CHECKING:
     from torch import Tensor, device as Device
@@ -56,7 +57,7 @@ def load_config(path: Path) -> tuple[dict[str, Path], dict[str, Any], dict[str, 
         "finetuning": {"epochs", "patience", "batch_size", "encoder_learning_rate", "head_learning_rate", "weight_decay", "target_novel_prior"},
         "outputs": {"frozen_predictions", "frozen_metrics"},
     }
-    if set(config) not in (set(schema), set(schema) | {"selection"}) or any(not isinstance(config[k], dict) or set(config[k]) != v for k, v in schema.items()):
+    if not set(schema) <= set(config) or set(config) - set(schema) - {"selection", "augmentation"} or any(not isinstance(config[k], dict) or set(config[k]) != v for k, v in schema.items()):
         raise ValueError("Configuration must match configs/finetune_clip.toml.")
     selection = config.get("selection", {"criterion": "known_loss"})
     if not isinstance(selection, dict) or set(selection) != {"criterion"} or selection["criterion"] not in {"known_loss", "balanced_accuracy"}:
@@ -85,6 +86,14 @@ def load_config(path: Path) -> tuple[dict[str, Path], dict[str, Any], dict[str, 
     if not features.normalize:
         raise ValueError("This comparison requires normalized frozen features.")
     settings["selection_criterion"] = selection["criterion"]
+    if "augmentation" in config:
+        augmentation = parse_augmentation(config["augmentation"], path)
+        view_config = load_feature_config(augmentation.features_config)
+        if base.augmentation is not None:
+            raise ValueError("Fine-tuning augmentation comparisons require original-only baseline heads.")
+        if any(output == p or output in p.parents or p in output.parents for p in [augmentation.features_config, view_config.image_root]):
+            raise ValueError("Fine-tuning output must be separate from augmentation inputs.")
+        settings["augmentation"] = {"features_config": str(augmentation.features_config), "index": augmentation.index, "probability": augmentation.probability}
     return paths, settings, names, base, features
 
 
@@ -176,6 +185,47 @@ def encode_prefix(rows: list[dict[str, str]], features: FeatureConfig, encoder: 
     return torch.cat(stored)
 
 
+def training_view_rows(settings: dict, features: FeatureConfig, training_manifest: Path,
+                       train_rows: list[dict[str, str]]) -> tuple[FeatureConfig, list[dict[str, str]], dict]:
+    """Validate saved views against this exact split; never accept held-out sources."""
+    view_config = load_feature_config(Path(settings["features_config"]))
+    if settings["index"] not in view_config.augmentation_indexes:
+        raise ValueError("Augmentation feature configuration does not include this training index.")
+    if (view_config.model_name, view_config.revision, view_config.normalize) != (features.model_name, features.revision, features.normalize):
+        raise ValueError("Augmentation settings must use the same encoder and normalization.")
+    view_config = replace(view_config, augmentation_indexes=(settings["index"],))
+    rows, provenance = augmentation_rows(view_config, sha(features.manifest))
+    if provenance["training_manifest_sha256"][settings["index"]] != sha(training_manifest):
+        raise ValueError("Augmentation index belongs to a different training split.")
+    sources = {row["path"]: row["sha256"] for row in train_rows}
+    by_key = {(row["source_path"], row["variant"]): row for row in rows}
+    expected = {(source, variant) for source in sources for variant in VARIANTS}
+    if (set(by_key) != expected or len(rows) != len(expected)
+            or any(sources.get(row["source_path"]) != row["source_sha256"] for row in rows)):
+        raise ValueError("Augmentation views do not match this split's training images.")
+    verify_image_rows(rows, view_config.image_root, 0, "augmentation")
+    ordered = [by_key[(row["path"], variant)] for row in train_rows for variant in VARIANTS]
+    return view_config, ordered, {**provenance, "features_config_sha256": sha(Path(settings["features_config"])),
+        "probability": settings["probability"], "index": settings["index"], "variants": list(VARIANTS)}
+
+
+def sample_epoch_tokens(originals: Tensor, view_rows: list[dict[str, str]], probability: float,
+                        generator: Any, encode_views: Callable[[list[dict[str, str]]], Tensor]) -> Tensor:
+    """Use the same view draws as frozen heads; encode only selected transformed images."""
+    import torch
+    count = len(originals)
+    if len(view_rows) != count * len(VARIANTS):
+        raise ValueError("Expected one row per training image and augmentation variant.")
+    choices = choose_training_views(torch.arange(count).reshape(count, 1),
+        torch.arange(count, count*(1+len(VARIANTS))).reshape(count, len(VARIANTS), 1), probability, generator).flatten()
+    positions = (choices >= count).nonzero().flatten()
+    result = originals.clone()
+    if len(positions):
+        selected = [view_rows[i-count] for i in choices[positions].tolist()]
+        result[positions] = encode_views(selected)
+    return result
+
+
 def probabilities(model: FinalBlockEncoder | CLIPVisionModelWithProjection, heads: ModuleDict, tokens: Tensor,
                   device: Device, batch_size: int) -> dict[str, Tensor]:
     import torch
@@ -234,6 +284,7 @@ def fit(
     base_settings: dict[str, Any],
     device: Device,
     calibration_settings: dict[str, Any] | None = None,
+    training_tokens_for_epoch: Callable[[], Tensor] | None = None,
 ) -> tuple[list[dict[str, float]], int]:
     import torch
     from torch.nn import functional as F
@@ -276,12 +327,15 @@ def fit(
     print(f"Frozen starting checkpoint: {initial}; selection={criterion}", flush=True)
     for epoch in range(1, settings["epochs"] + 1):
         start = time.monotonic()
+        epoch_tokens = tokens if training_tokens_for_epoch is None else training_tokens_for_epoch()
+        if epoch_tokens.shape != tokens.shape:
+            raise ValueError("Augmented prefix tokens must preserve training shape and label alignment.")
         block.train(train_block_mode)
         heads.train()
         total = 0.0
         for indices in torch.randperm(len(tokens), generator=generator).split(settings["batch_size"]):
             optimizer.zero_grad(set_to_none=True)
-            x = embed(tokens[indices].to(device))
+            x = embed(epoch_tokens[indices].to(device))
             batch_targets = {level: targets[level][indices.to(device)] for level in LEVELS}
             loss = (
                 F.cross_entropy(heads["superclass"](x), batch_targets["superclass"]) * base_settings["superclass_loss_weight"]
@@ -366,6 +420,15 @@ def run(config_path: Path) -> dict[str, Any]:
     heads.load_state_dict(checkpoint["state_dict"])
     print(f"Device: {device}; trainable encoder parameters: {sum(p.numel() for p in encoder.block.parameters()):,}", flush=True)
     tokens = {key: encode_prefix(rows, features, encoder, device, settings["batch_size"]) for key, rows in groups.items()}
+    training_tokens_for_epoch = None
+    augmentation_metadata = None
+    if "augmentation" in settings:
+        view_config, view_rows, augmentation_metadata = training_view_rows(settings["augmentation"], features, base.paths["train"], groups["train"])
+        view_generator = torch.Generator(device="cpu").manual_seed(base.training["seed"] + 1)
+        augmentation_metadata.update(sampling_seed=base.training["seed"]+1, mode="selected_saved_views_reencoded_each_epoch")
+        training_tokens_for_epoch = partial(sample_epoch_tokens, tokens["train"], view_rows,
+            settings["augmentation"]["probability"], view_generator,
+            partial(encode_prefix, features=view_config, encoder=encoder, device=device, batch_size=settings["batch_size"]))
     baseline_error: float | None = None
     if is_resnet:
         baseline_error = verify_resnet_baseline(
@@ -381,7 +444,7 @@ def run(config_path: Path) -> dict[str, Any]:
         return fit_score_calibrator(1-probs["subclass"].max(1).values, flags, **base.calibration, target_novel_prior=settings["target_novel_prior"], method="monotone_logistic_max_softmax")
 
     frozen_cal = calibrate(probabilities(encoder, heads, tokens["calibration"], device, settings["batch_size"]))
-    history, best_epoch = fit(encoder, heads, tokens["train"], groups["train"], tokens["calibration"], groups["calibration"], orders, novel, settings, base.training, device, calibration_settings=base.calibration)
+    history, best_epoch = fit(encoder, heads, tokens["train"], groups["train"], tokens["calibration"], groups["calibration"], orders, novel, settings, base.training, device, calibration_settings=base.calibration, training_tokens_for_epoch=training_tokens_for_epoch)
     novelty = calibrate(probabilities(encoder, heads, tokens["calibration"], device, settings["batch_size"]))
     # Keep evaluation labels unavailable until checkpoint and both calibrators are fixed.
     groups["evaluation"] = read_csv(base.paths["evaluation"], REQUIRED)
@@ -418,11 +481,14 @@ def run(config_path: Path) -> dict[str, Any]:
         "baseline_checkpoint_sha256": sha(checkpoint_path), "config_sha256": sha(config_path),
         "baseline_config_sha256": sha(paths["baseline_config"]),
         "input_sha256": {k: sha(v) for k, v in base.paths.items() if k != "output_directory"},
-        "code_sha256": {name: sha(Path(__file__).with_name(name)) for name in ["finetuning.py", "features.py", "training.py", "novelty.py", "evaluation.py", "runtime.py"]},
+        "code_sha256": {name: sha(Path(__file__).with_name(name)) for name in ["finetuning.py", "features.py", "training.py", "training_config.py", "augmentation.py", "novelty.py", "evaluation.py", "runtime.py"]},
         "versions": {p: version(p) for p in ["torch", source_package, "numpy", "Pillow"]},
         "trainable_encoder_names": [k for k, p in encoder.model.named_parameters() if p.requires_grad],
-        "limitations": ["Exploratory comparison on a previously inspected class split.", "Warm-started from frozen heads; epoch zero can win validation selection.", "Novel prior is an assumption; superclass rejection is disabled.", "Deterministic checkpoint preprocessing; no training augmentation.", block_note],
+        "limitations": ["Exploratory comparison on a previously inspected class split.", "Warm-started from frozen heads; epoch zero can win validation selection.", "Novel prior is an assumption; superclass rejection is disabled.",
+            "Training-only saved augmentation views; calibration and evaluation use original images." if augmentation_metadata else "Deterministic checkpoint preprocessing; no training augmentation.", block_note],
     })
+    if augmentation_metadata is not None:
+        outputs["metadata"]["augmentation"] = augmentation_metadata
     if baseline_error is not None:
         outputs["metadata"]["epoch_zero_feature_max_abs_error"] = baseline_error
     output.parent.mkdir(parents=True, exist_ok=True)

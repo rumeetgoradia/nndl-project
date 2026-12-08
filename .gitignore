@@ -6,3 +6,4 @@ data/
 artifacts/
 checkpoints/
 *.egg-info/
+output/

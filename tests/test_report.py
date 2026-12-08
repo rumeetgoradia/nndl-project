@@ -58,6 +58,10 @@ provenance = "provenance.json"
             first = {p.name: p.read_bytes() for p in (root / 'tables').iterdir()}
             REPORT['collect'](config)
             self.assertEqual(first, {p.name: p.read_bytes() for p in (root / 'tables').iterdir()})
+            config.write_text(text.replace('provenance = "provenance.json"', 'provenance = "provenance.json"\naugmentation = "augmentation.tex"')+
+                '\n[[augmentation]]\nname = "Frozen, augmented"\nsplit = "42"\nmetrics = "metrics.json"\nmetadata = "metadata.json"\n')
+            REPORT['collect'](config)
+            self.assertIn('42 & Frozen, augmented & 1 & 50.00 & 100.00 & 75.00 & 0.6000', (root / 'tables/augmentation.tex').read_text())
 
 
 if __name__ == '__main__':

@@ -199,6 +199,58 @@ class LastBlockTests(unittest.TestCase):
             self.assertEqual(chosen, min(history, key=lambda r: (-r['balanced_accuracy'], r['known_calibration_loss']))['epoch'])
             self.assertEqual(balanced_report['subclass']['novel']['count'], 1)
 
+            # Real saved views exercise the complete augmented runner without downloads.
+            from nndl.augmentation import make_views, view_path
+            from nndl.finetuning import training_view_rows
+            view_root = base / 'views'
+            view_root.mkdir()
+            indexed = []
+            for row in groups['train']:
+                with Image.open(images / row['path']) as image:
+                    views = make_views(image.convert('RGB'), row['path'], 42)
+                for variant, view in views.items():
+                    relative = view_path(row['path'], variant)
+                    destination = view_root / relative
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    view.save(destination)
+                    indexed.append(dict(source_path=row['path'], source_sha256=row['sha256'], variant=variant, path=relative, sha256=sha(destination)))
+            write_csv(view_root / 'split42.csv', indexed)
+            (view_root / 'metadata.json').write_text(json.dumps(dict(
+                identity=dict(audit_manifest_sha256=sha(base / 'audit.csv'), training_manifest_sha256={'split42':sha(base / 'train.csv')}),
+                index_sha256={'split42':sha(view_root / 'split42.csv')})))
+            (base / 'views.toml').write_text(feature_text.replace('image_root = "images"', 'image_root = "views"')+'\n[augmentation]\nindexes = ["split42"]\n')
+            augmented_path = base / 'augmented.toml'
+            augmented_path.write_text(balanced_path.read_text().replace('"balanced"','"augmented"')+'\n[augmentation]\nfeatures_config = "views.toml"\nindex = "split42"\nprobability = 1.0\n')
+            with patch('transformers.CLIPVisionModelWithProjection.from_pretrained', return_value=self.make_model()), patch('transformers.CLIPImageProcessor.from_pretrained', return_value=processor):
+                augmented_report = run(augmented_path)
+            meta = json.loads((base / 'augmented/run_metadata.json').read_text())
+            self.assertEqual(meta['augmentation']['sampling_seed'], 43)
+            self.assertEqual(augmented_report['subclass']['overall']['count'], 3)
+            _, settings, _, _, raw_config = load_config(augmented_path)
+            with self.assertRaisesRegex(ValueError, "training images"):
+                training_view_rows(settings['augmentation'], raw_config, base / 'train.csv', groups['train'][:1])
+            (view_root / indexed[0]['path']).write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, 'Image changed'):
+                training_view_rows(settings['augmentation'], raw_config, base / 'train.csv', groups['train'])
+
+    def test_prefix_view_sampling_matches_frozen_head_sampling_and_preserves_originals(self):
+        import torch
+        from nndl.finetuning import sample_epoch_tokens
+        from nndl.training import choose_training_views
+        original = torch.arange(8).reshape(4, 2).float()
+        variants = torch.arange(100, 124).reshape(4, 3, 2).float()
+        rows = [{'path': str(i)} for i in range(12)]
+        seen = []
+        def encode(selected):
+            seen.extend(selected)
+            return variants.reshape(12, 2)[[int(r['path']) for r in selected]]
+        actual = sample_epoch_tokens(original, rows, 0.5, torch.Generator().manual_seed(43), encode)
+        expected = choose_training_views(original, variants, 0.5, torch.Generator().manual_seed(43))
+        self.assertTrue(torch.equal(actual, expected))
+        self.assertTrue(torch.equal(original, torch.arange(8).reshape(4, 2).float()))
+        self.assertTrue(seen)
+        self.assertTrue(torch.equal(sample_epoch_tokens(original, rows, 0, torch.Generator().manual_seed(43), encode), original))
+
     def test_balanced_validation_scores_known_classification_and_novel_rejection_equally(self):
         import torch
         from nndl.finetuning import balanced_validation_stats

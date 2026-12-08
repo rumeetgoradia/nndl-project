@@ -4,6 +4,7 @@ subclass = "subclass.tex"
 finetuning = "finetuning.tex"
 superclass = "superclass.tex"
 provenance = "provenance.json"
+augmentation = "augmentation.tex"
 
 [[subclass]]
 name = "Heads, empirical"
@@ -110,3 +111,27 @@ metrics = "../artifacts/runs/superclass_seed42/reptile/heads/metrics.json"
 name = "Prototypes"
 split = "reptile"
 metrics = "../artifacts/runs/superclass_seed42/reptile/prototypes/metrics.json"
+
+[[augmentation]]
+name = "Frozen, original"
+split = "42"
+metrics = "../artifacts/runs/clip_original_control_seed42/metrics.json"
+metadata = "../artifacts/runs/clip_original_control_seed42/run_metadata.json"
+
+[[augmentation]]
+name = "Frozen, augmented"
+split = "42"
+metrics = "../artifacts/runs/clip_augmented_seed42/metrics.json"
+metadata = "../artifacts/runs/clip_augmented_seed42/run_metadata.json"
+
+[[augmentation]]
+name = "Frozen, original"
+split = "43"
+metrics = "../artifacts/runs/clip_original_control_split43/metrics.json"
+metadata = "../artifacts/runs/clip_original_control_split43/run_metadata.json"
+
+[[augmentation]]
+name = "Frozen, augmented"
+split = "43"
+metrics = "../artifacts/runs/clip_augmented_split43/metrics.json"
+metadata = "../artifacts/runs/clip_augmented_split43/run_metadata.json"

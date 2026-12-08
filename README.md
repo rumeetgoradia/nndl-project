@@ -11,7 +11,9 @@ and frozen CLIP head/prototype comparisons are complete. Final-block fine-tuning
 and two validation-selection recipes did not establish an improvement over frozen
 CLIP. The latest conservative recipe is documented below. The frozen ResNet-18
 heads have local results on both subclass splits with empirical- and equal-prior
-calibration. A working report is in `report/draft.tex`.
+calibration. The final CLIP augmentation comparison is complete, with small mixed
+effects on frozen heads and no validation-selected fine-tuning improvement. The
+completed local-study report is in `report/main.tex`.
 
 Dataset link from the competition handout:
 <https://drive.google.com/drive/folders/1pu04H7-4pCamLKD3MyeybogXIZ2uZcgx?usp=sharing>
@@ -998,20 +1000,21 @@ detection on both splits. Smaller steps improve the mean on split 42
 (72.73% to 73.51%) and slightly reduce it on split 43 (74.19% to 74.08%).
 The outputs are in the run directories specified in the four configs.
 
-## Report draft and submission work
+## Report and submission work
 
-A five-page working draft is in `report/draft.tex`, including model equations,
-protocol details, three result tables, and explicit limitations. It leaves related
-work expansion, the ResNet comparison, final all-class training/export, and the
-team contribution statement open. The results are not an official leaderboard
+The report in `report/main.tex` covers the completed local study, with abstract,
+related work, model equations, protocols, both encoders, fine-tuning, augmentation,
+error analysis, conclusions, limitations, and contributions. Its main text fits the
+recommended 4–6 pages, followed by references. The planned all-class refit and
+official-test export remain unperformed and are explicitly disclosed. The results are not an official leaderboard
 comparison. Build the PDF without data or model artifacts using the tracked tables:
 
 ```sh
 make -C report pdf
 ```
 
-Output: `artifacts/report/draft.pdf` (ignored). Requires a LaTeX installation with
-`pdflatex`. `LATEX` and `OUTPUT_DIR` are configurable Make variables. To refresh
+Output: `output/pdf/report.pdf` (ignored). Requires a LaTeX installation with
+`pdflatex`. `LATEX`, `OUTPUT_DIR`, `SOURCE`, and `JOBNAME` are configurable Make variables. To refresh
 tables from local run artifacts:
 
 ```sh
@@ -1024,14 +1027,15 @@ metrics and counts, computes displayed averages, escapes LaTeX labels, and saves
 SHA-256 provenance. Aggregate tables and provenance are tracked; predictions,
 weights, raw images, and compiled PDFs remain excluded. Rebuild after refreshing.
 
-The course-hosted style URL returned HTTP 401 on December 5. The draft uses the
+The course-hosted style URL returned HTTP 401 on December 5. The report uses the
 unmodified [official NeurIPS 2026 template archive](https://media.neurips.cc/Conferences/NeurIPS2026/Formatting_Instructions_For_NeurIPS_2026.zip)
-in preprint mode; its source and checksums are in `report/template_provenance.json`.
+with named authors and the Preprint footer suppressed in the report source;
+its source and checksums are in `report/template_provenance.json`.
 Confirm equivalence to the course-hosted style before final submission.
 
 Immediate remaining tasks:
 
-1. Integrate the ResNet-18 baseline and equal-prior comparison into the report.
+1. Review the completed local-study report together, including the contribution statement.
 2. Obtain the official CLIP baseline implementation and leaderboard instructions.
 3. Clarify the 1,197 example filenames absent from the test archive, output ordering,
    class/probability columns, and whether hard labels accompany probabilities.
@@ -1039,8 +1043,8 @@ Immediate remaining tasks:
    held-out-subclass experiments alone do not settle this transfer question.
 5. Train the final selected model, implement official-format inference/export,
    and verify filenames, label order, probabilities, and hierarchy decisions.
-6. Add representative errors, complete related work and both authors' confirmed
-   contributions, and finalize the PDF and reproducible code for submission.
+6. Package the report and reproducible code for submission; resolve any new official
+   evaluation information before adding claims or results.
 
 Suggested clarification to course staff (draft only; not sent):
 "Our downloaded test archive contains 11,180 images, but the example predictions
@@ -1048,3 +1052,103 @@ list 12,377 filenames (1,197 are absent from the archive). Is there an updated
 archive or authoritative filename list? For categorical cross-entropy, what are
 the required probability columns and class ordering at each label level? Where
 can we obtain the CLIP/B-32 baseline implementation and current leaderboard link?"
+
+
+## Final CLIP augmentation comparison (December 7)
+
+Pulled Emma's published ResNet work through commit `054aa02`. Her configurations
+use the same subclass splits and equal-prior calibration settings. Her detailed
+run artifacts remain Git-ignored on her machine; the pulled README/report contain
+her aggregate results. We reuse her `conservative_v1` image generator without
+changing its recipe: one horizontal flip, one small resized crop, and one mild
+brightness/contrast view per eligible training source. The union contains 4,981
+sources and 14,943 saved views, but each split's loader admits only that split's
+training sources. A source can be training in one split and held out in the other;
+its variants must never enter the latter split's training.
+
+```sh
+uv sync --extra ml --locked
+uv run --extra ml --locked nndl-augment --config configs/augmentation.toml
+uv run --extra ml --locked nndl-features --config configs/features_clip_augmented.toml
+uv run --extra ml --locked nndl-train-heads --config configs/train_heads_clip_control.toml
+uv run --extra ml --locked nndl-train-heads --config configs/train_heads_clip_control_split43.toml
+uv run --extra ml --locked nndl-train-heads --config configs/train_heads_clip_augmented.toml
+uv run --extra ml --locked nndl-train-heads --config configs/train_heads_clip_augmented_split43.toml
+uv run --extra ml --locked nndl-finetune --config configs/finetune_clip_augmented.toml
+uv run --extra ml --locked nndl-finetune --config configs/finetune_clip_augmented_split43.toml
+```
+
+Frozen-head controls and augmented runs share initialization, shuffle order,
+optimizer, checkpoint criterion, and 50% assumed novel prior. The fresh controls
+reproduce the earlier balanced-argmax baseline accuracies (CE differs by less than
+`1e-6`). Every original training image contributes exactly one view per epoch:
+50% original, otherwise uniformly one of the three saved variants. Sampling uses
+its own seeded generator, leaving the shuffle sequence unchanged. Both heads use
+the same sampled view. This matches Emma's frozen ResNet augmentation experiment.
+
+The final-block comparison starts from the same original-only frozen heads as
+`finetune_clip_balanced*.toml`, retaining its learning rates, patience, and balanced
+validation criterion. It changes only training views, not the starting checkpoint.
+For memory efficiency, only the selected transformed views are passed through the
+frozen prefix each epoch; their activations replace the corresponding original
+training activations. The original and augmented view sampler is shared with the
+frozen-head runner. Calibration and evaluation continue to use original images.
+No new probability cutoff or hyperparameter is chosen using evaluation scores.
+
+The optional fine-tuning `[augmentation]` section has the same validated schema as
+frozen training: `features_config`, `index`, and `probability`. Checks link view
+indexes to the exact training manifest, original image hashes, encoder settings,
+and saved-image hashes. Metadata records the augmentation index, recipe provenance,
+sampling seed, and probability. Tiny-model integration tests exercise the full
+augmented run, and view-sampling tests verify agreement with the frozen-head
+sampler and protect original activations from modification.
+
+| Split | Training setup | Familiar accuracy | Novel detection | Mean | Subclass CE |
+|---|---|---:|---:|---:|---:|
+| 42 | Frozen, original | 80.73% | 62.11% | 71.42% | 0.6550 |
+| 42 | Frozen, augmented | 80.21% | 63.25% | 71.73% | 0.6487 |
+| 42 | Augmented final block (selected frozen) | 80.73% | 62.11% | 71.42% | 0.6550 |
+| 43 | Frozen, original | 82.02% | 76.79% | 79.41% | 0.4982 |
+| 43 | Frozen, augmented | 81.28% | 76.41% | 78.84% | 0.4954 |
+| 43 | Augmented final block (selected frozen) | 82.02% | 76.79% | 79.41% | 0.4982 |
+
+Frozen-head augmentation changes balanced recognition/rejection accuracy by +0.31
+percentage points on split 42 and -0.56 on split 43. Cross-entropy decreases
+slightly on both. These are small, mixed exploratory effects, not a reliable
+accuracy gain. Both augmented final-block runs select epoch zero using validation,
+so their selected evaluation predictions exactly match the frozen counterparts.
+This does not claim that every discarded fine-tuned candidate has the same scores.
+
+The comparison remains one training seed on two overlapping, previously inspected
+class splits. We stop the augmentation search after this predefined recipe. The
+result complements Emma's similarly small frozen-ResNet effects and supports
+reporting the method's modest benefit and limitations without claiming a winner.
+
+The new configurations and results are separate from all previous runs. Report
+augmentation rows are configured in `report/experiments.toml` and generated with
+source checksums; the collector still accepts the original three-table schema.
+
+All 66 tests pass. Fourteen new saved prediction/report pairs reproduce exactly.
+Frozen-head checkpoints reload on CPU with probability differences below `1e-6`
+from MPS on the checked examples. Both selected augmented final-block checkpoints
+reload with encoder and head weights exactly equal to their frozen starting
+models, and their selected prediction files equal the frozen comparison files.
+These checks verify saved outputs; they are not uncertainty estimates.
+
+
+## Report finalized (December 7)
+
+The report now presents the completed local experiments as an analysis of familiar
+recognition, novel rejection, and probability quality. Drafting notes were removed,
+related work now covers all five proposal references plus ResNet, the conclusion
+and contribution statement are complete, and repeated text was condensed. Tables
+retain the main comparisons; duplicate final-block augmentation rows were removed
+because both selected frozen epoch zero, which is stated explicitly in the text.
+The title now reflects both encoders. Source: `report/main.tex`; build command:
+`make -C report pdf`; deliverable: `output/pdf/report.pdf` (ignored by Git).
+
+This is a finished write-up of the local study, not a claim that the official
+competition evaluation or proposal's final all-class refit/export has happened.
+The report records these scope limitations and the unresolved test-file/schema
+issue directly. Earlier run details and all experiment configurations remain
+available above and in the repository.

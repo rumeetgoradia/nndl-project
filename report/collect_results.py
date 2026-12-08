@@ -42,13 +42,15 @@ def collect(config_path):
     config_path = config_path.resolve()
     with config_path.open("rb") as source:
         config = tomllib.load(source)
-    if set(config) != {"outputs", "subclass", "finetuning", "superclass"}:
-        raise ValueError("Expected outputs and three experiment lists.")
+    required = {"outputs", "subclass", "finetuning", "superclass"}
+    if set(config) not in (required, required | {"augmentation"}):
+        raise ValueError("Expected outputs, three experiment lists, and optional augmentation.")
+    sections = ["subclass", "finetuning", "superclass"] + (["augmentation"] if "augmentation" in config else [])
     output_settings = config["outputs"]
-    if set(output_settings) != {"directory", "subclass", "finetuning", "superclass", "provenance"}:
+    if set(output_settings) != {"directory", "provenance", *sections}:
         raise ValueError("Invalid output configuration.")
     output = (config_path.parent / output_settings["directory"]).resolve()
-    names = [output_settings[k] for k in ["subclass", "finetuning", "superclass", "provenance"]]
+    names = [output_settings[k] for k in [*sections, "provenance"]]
     if len(set(names)) != len(names) or any(not isinstance(n, str) or not n or Path(n).name != n or n in {".", ".."} for n in names):
         raise ValueError("Output names must be simple and distinct.")
     provenance = {"config_sha256": hashlib.sha256(config_path.read_bytes()).hexdigest(), "sources": []}
@@ -62,16 +64,17 @@ def collect(config_path):
         return json.loads(data)
 
     rendered = {}
-    for section in ["subclass", "finetuning", "superclass"]:
+    for section in sections:
+        with_epoch = section in {"finetuning", "augmentation"}
         rows = []
         for experiment in config[section]:
-            expected = {"name", "split", "metrics"} | ({"metadata"} if section == "finetuning" else set())
+            expected = {"name", "split", "metrics"} | ({"metadata"} if with_epoch else set())
             if set(experiment) != expected:
                 raise ValueError(f"Invalid {section} experiment entry.")
             values = checked_metrics(read(experiment["metrics"]), "superclass" if section == "superclass" else "subclass")
             known, novel = values["seen"]["accuracy"], values["novel"]["accuracy"]
             row = [escape(experiment["split"]), escape(experiment["name"])]
-            if section == "finetuning":
+            if with_epoch:
                 epoch = read(experiment["metadata"])["best_epoch"]
                 if type(epoch) is not int or epoch < 0:
                     raise ValueError("Invalid selected epoch.")
@@ -79,7 +82,7 @@ def collect(config_path):
             row += [f"{100*known:.2f}", f"{100*novel:.2f}", f"{50*(known+novel):.2f}", f"{values['overall']['cross_entropy']:.4f}"]
             rows.append(row)
         headers = ["Held out" if section == "superclass" else "Split", "Method"]
-        if section == "finetuning":
+        if with_epoch:
             headers.append("Epoch")
         headers += ["Known", "Novel", "Mean", "CE"]
         rendered[section] = table(headers, rows)
@@ -87,7 +90,7 @@ def collect(config_path):
     for key, content in rendered.items():
         (output / output_settings[key]).write_text(content)
     (output / output_settings["provenance"]).write_text(json.dumps(provenance, indent=2)+"\n")
-    print(f"Generated three tables and source checksums in {output}")
+    print(f"Generated {len(rendered)} tables and source checksums in {output}")
 
 
 def main():
