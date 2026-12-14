@@ -9,7 +9,8 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from nndl.features import load_feature_cache, load_feature_config, sha256_file
+from nndl.augmentation import sha256_file
+from nndl.features import load_feature_cache, load_feature_config
 from nndl.final_model import make_heads
 from nndl.rejection import select_cutoffs, threshold_statistics
 from nndl.runtime import select_device
@@ -79,6 +80,14 @@ def compare(scores: dict[str, Tensor], targets: np.ndarray, predicted: np.ndarra
     return results
 
 
+def rejection_masks(scores: Tensor, cutoff: float, fine: Tensor, minimum: float) -> tuple[Tensor, Tensor]:
+    """An unknown parent forces an unknown child even for confident predictions."""
+    if not 0 < minimum < 1:
+        raise ValueError("Subclass confidence must lie between zero and one.")
+    unknown = scores > cutoff
+    return unknown, unknown | (fine > 1 - minimum)
+
+
 def run(args: argparse.Namespace) -> dict:
     config = load_superclass_config(args.config)
     settings = load_training_config(config.paths["heads_config"])
@@ -120,6 +129,22 @@ def run(args: argparse.Namespace) -> dict:
                           acceptance, fold.level)
         report["folds"][name] = {"level": fold.level, "checkpoint_sha256": sha256_file(fold.checkpoint),
                                  "evaluation_images": len(groups["evaluation"]), "results": results}
+        if args.minimum is not None:
+            joint = {}
+            boundary = len(groups["calibration"])
+            for method, values in scores.items():
+                distance = coarse if method == "confidence" else values
+                cutoff = fit_known_gate(distance[:boundary], acceptance, 1.0, 1e-6)["threshold"]
+                masks = rejection_masks(distance[boundary:], cutoff, fine[boundary:], args.minimum)
+                joint[method] = {"cutoff": cutoff, "minimum": args.minimum}
+                for level, mask in zip(LEVELS, masks):
+                    labels = np.array(orders[level])[probs[level][boundary:].argmax(1).cpu().numpy()]
+                    actual = np.array([r[f"target_{level}_index"] for r in groups["evaluation"]])
+                    correct = np.where(mask.cpu().numpy(), novel[level], labels) == actual
+                    joint[method][level] = float(correct.mean())
+                print(f"{name} joint {method} superclass {joint[method]['superclass']:.2%} "
+                      f"subclass {joint[method]['subclass']:.2%}")
+            report["folds"][name]["joint"] = joint
         for method, stats in results.items():
             print(f"{name} {method} known {stats['known_accuracy']:.2%} "
                   f"novel {stats['novel_accuracy']:.2%} balanced {stats['balanced_accuracy']:.2%}")
@@ -131,6 +156,7 @@ def main() -> None:
     parser.add_argument("--config", type=Path, required=True, help="superclass experiment configuration")
     parser.add_argument("--heads", nargs="*", type=Path, default=[], help="optional subclass training configs")
     parser.add_argument("--k", nargs="+", type=int, default=[1, 5, 10, 20])
+    parser.add_argument("--minimum", type=float, help="also compare gates with this fixed subclass cutoff")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     report = run(args)
