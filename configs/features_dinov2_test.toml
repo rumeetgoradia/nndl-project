@@ -1,0 +1,19 @@
+[paths]
+manifest = "../artifacts/audit/test_manifest.csv"
+image_root = "../data/raw/test_images"
+output_directory = "../artifacts/features/dinov2_test"
+model_cache = "../checkpoints/huggingface"
+
+[model]
+name = "facebook/dinov2-base"
+revision = "f9e44c814b77203eaa57a6bdbbd535f21ede1415"
+
+[inference]
+device = "auto"
+batch_size = 32
+normalize = true
+local_files_only = true
+
+[outputs]
+features = "features.npz"
+metadata = "metadata.json"
