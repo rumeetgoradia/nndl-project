@@ -334,6 +334,19 @@ def extract_features(config: FeatureConfig, limit: int = 0) -> dict[str, object]
             return encoder(batch)["embedding"]
 
         matrix = _encode_batches(rows, config.image_root, encoder, encode, device, config.batch_size, config.normalize)
+    elif config.model_name == "facebook/dinov2-base":
+        from transformers import AutoImageProcessor, Dinov2Model
+
+        options = {"revision": config.revision, "cache_dir": str(config.model_cache), "local_files_only": config.local_files_only}
+        processor = AutoImageProcessor.from_pretrained(config.model_name, use_fast=False, **options)
+        model = Dinov2Model.from_pretrained(config.model_name, use_safetensors=True, **options)
+        preprocessing = processor.to_dict()
+
+        def encode(images: list[Image.Image]) -> Tensor:
+            pixels = processor(images=images, return_tensors="pt").pixel_values.to(device)
+            return model(pixel_values=pixels).pooler_output
+
+        matrix = _encode_batches(rows, config.image_root, model, encode, device, config.batch_size, config.normalize)
     else:
         from transformers import CLIPImageProcessor, CLIPVisionModelWithProjection
 
