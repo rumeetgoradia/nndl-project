@@ -20,14 +20,16 @@
 \begin{abstract}
 An animal classifier must distinguish unfamiliar categories from familiar ones
 while predicting both coarse and fine labels. We compare pretrained CLIP and
-ResNet-18 encoders, frozen linear heads, final-block fine-tuning, hierarchical
-class-mean prototypes, and training augmentation. Two class-holdout splits and
-three separate superclass-holdout folds distinguish unfamiliar breeds or species
+ResNet-18 encoders with trained linear heads or hierarchical class-mean
+prototypes. We also test final-block fine-tuning and training augmentation.
+Two subclass-holdout splits and three superclass-holdout folds distinguish
+unfamiliar breeds or species
 from unfamiliar animal groups. Fine-tuning selected by known-label loss improves
 familiar subclass accuracy but reduces novel detection for both encoders on both
 splits. Selecting for recognition and rejection together often retains the frozen
-model. Reweighting novelty calibration improves their balance but worsens
-cross-entropy, while augmentation produces small, mixed accuracy changes. CLIP
+model. Giving familiar and novel examples equal weight during calibration raises
+their mean accuracy and increases overall cross-entropy on both splits.
+Augmentation produces small, mixed accuracy changes. CLIP
 strongly outperforms ResNet-18 on held-out reptile detection under our coarse-gate
 protocol, although neither encoder consistently wins the fine-grained comparison.
 These exploratory local results show why familiar accuracy, novel rejection, and
@@ -38,10 +40,11 @@ probability quality must be evaluated separately.
 The task is to predict an animal's superclass (bird, dog, or reptile) and subclass
 (breed or species), allowing a novel label at either level. An unfamiliar dog breed
 should receive \emph{dog, novel}; an unfamiliar animal group should receive
-\emph{novel, novel}. Our proposal asks whether adapting pretrained features improves
-familiar recognition without sacrificing rejection, and whether hierarchical
-prototypes alter this trade-off. We investigate transfer learning, cross-entropy
-training, weight decay, early stopping, calibration, and data augmentation.
+\emph{novel, novel}. When fine-tuning improves familiar subclass accuracy,
+how much comes from better classification before rejection, and how much comes
+from more correct labels passing the rejection rule? What happens to novel
+detection? We compare CLIP and ResNet-18 on the same held-out classes and test
+how prototypes, calibration, and augmentation affect recognition and rejection.
 
 CLIP learns representations from image--text pairs \citep{radford2021}; we use its
 image encoder with trained heads, rather than a zero-shot prompt classifier.
@@ -90,14 +93,13 @@ is set using familiar validation images only. ``Novel'' means absent from
 We evaluate accuracy and categorical cross-entropy (CE, natural logarithms) at
 both levels, with familiar/novel and novelty-case breakdowns. Target probabilities
 are floored at $10^{-12}$; otherwise zero novel probability incurs infinite CE.
-Tables report percentages. ``Mean'' averages familiar classification accuracy and
-novel rejection equally; it is neither overall image accuracy nor per-class macro
-accuracy. This distinguishes useful rejection from exploiting novel-heavy splits.
-Predictions use probability argmax except the explicit coarse-gate decisions
-identified below. Checkpoints and rejection settings use calibration data before
-evaluation split targets are loaded. Follow-ups were motivated by previously
-inspected results, so all comparisons remain exploratory rather than untouched
-final-test estimates.
+Accuracy columns report percentages. ``Mean'' gives familiar accuracy and novel
+detection equal weight. Overall accuracy and CE give each image equal weight.
+Predictions use the highest-probability label unless the experiment specifies a
+direct subclass cutoff or a superclass gate. Checkpoints and rejection settings
+use calibration data before evaluation targets are loaded. Earlier evaluation
+results informed follow-up experiments, so we treat these comparisons as
+exploratory.
 
 \section{Methods}
 \subsection{Frozen encoders and partial fine-tuning}
@@ -135,7 +137,9 @@ Training-image features define a normalized mean for each class $k$:
  \mu_k=\frac{\sum_{i:y_i=k}z(x_i)}{\|\sum_{i:y_i=k}z(x_i)\|_2}.
 \end{equation}
 Cosine similarity selects a superclass, then subclasses belonging to that parent.
-Probability temperatures minimize known-label validation CE over
+We divide the allowed similarities by a temperature and apply softmax to obtain
+familiar-label probabilities. We select a temperature for each label level by
+minimizing known-label validation CE over
 $\{.01,.02,.05,.1,.2,.5,1\}$. Heads score novelty by $r=1-\max_k p_f(k\mid x)$;
 prototypes use one minus maximum allowed subclass similarity. A monotone mapping
 assigns novel probability $q$ and rescales known probabilities:
@@ -148,12 +152,12 @@ The novel class receives $q$ and familiar labels share the remaining mass:
 \end{equation}
 Here $m,v$ are calibration score mean and standard deviation, with a numerical
 floor. We fit $a,b$ by binary cross-entropy for 500 Adam steps at rate $.05$ with
-$.0001$ slope regularization. The empirical map reflects calibration prevalence;
-a weighted version instead assumes a 50\% novel prior. This assumption is not an
-estimate of hidden-test prevalence. Separate direct cutoffs either retain 95\%
-of familiar validation images or maximize equal-weight familiar correctness and
-novel rejection. Explicit cutoff labels determine accuracy; their probability
-vectors still determine CE.
+$.0001$ slope regularization. The empirical map uses the observed mix in
+calibration. The equal-prior map gives familiar and novel examples equal total
+weight. Under either map, the default rule predicts novel when it has the highest
+probability. We also test direct score cutoffs set to retain at least 95\% of
+familiar validation images or to maximize mean familiar and novel accuracy.
+These cutoffs set the hard labels. CE uses the same equal-prior probabilities.
 
 \paragraph{Coarse gate.}
 The local whole-superclass folds use one minus maximum coarse softmax or coarse cosine.
@@ -179,8 +183,11 @@ This avoids storing all variants' large activations. No evaluation score selects
 an augmentation recipe or cutoff for this comparison.
 
 \subsection{Final all-class refit}
-We chose frozen CLIP heads without augmentation as a simple deployment
-configuration; no adaptation recipe consistently improved our local trade-off.
+We used frozen CLIP with trained linear heads and original training images.
+CLIP heads detected more novel superclasses than ResNet-18 heads on all three
+folds. CLIP heads had higher familiar subclass accuracy than CLIP prototypes
+on both splits, while prototypes detected more novel subclasses.
+Fine-tuning and augmentation produced mixed results across splits.
 The final heads train on all 6,288 labeled images and all 87 subclasses for 97
 epochs, the mean of the original selected epochs 96 and 98, using the same
 optimizer settings. No labeled validation partition remains for this model.
@@ -194,32 +201,34 @@ familiar superclass occurrences.
 For deployment probabilities, coarse novel mass is $q_s=r_s/(r_s+t)$, where
 $r_s$ is one minus maximum coarse softmax and $t$ the transferred cutoff. Unlike
 the local-study sigmoid, this heuristic gives zero novel mass at perfect known
-confidence and 50\% at a positive cutoff. An unlabeled sanity check motivated this
-anchor; no cutoff was retuned on test data. Transfer from 57 known subclasses per
-proxy to 87 final subclasses is unvalidated. We prepared labels and probabilities
-for 11,180 downloaded test images, without claiming test accuracy or CE.
+confidence and 50\% at a positive cutoff. We changed the probability mapping
+after inspecting unlabeled predictions and kept the cutoff fixed. The final
+system routes subclass scores through the predicted superclass and transfers
+rejection rules from classifiers with 57 known subclasses to one with 87.
+We prepared labels and probabilities for 11,180 test images. Test accuracy
+and CE remain unknown.
 
 \section{Results and analysis}
 \subsection{Rejection and encoder choice}
-Table~\ref{tab:subclass} contrasts empirical and balanced-prior CLIP mappings.
+Table~\ref{tab:subclass} compares empirical and equal-prior CLIP mappings.
 Empirical prototypes obtain 75.37\% overall fine accuracy on split 42, but only
 8.59\% familiar accuracy; always predicting novel already achieves 73.13\% overall.
-On split 43, empirical heads reject every image. Reweighting restores familiar
-accuracy and improves mean accuracy for both methods on both splits, while
-\emph{worsening CE}. A useful operating point is not necessarily a better
-probability distribution.
+On split 43, empirical heads reject every image. Equal-prior calibration improves
+mean accuracy and increases overall CE for both methods on both splits.
 \begin{table}[ht]
-\caption{CLIP subclass evaluation. Known: familiar subclass accuracy; Novel:
-unfamiliar rejection; Mean: their equal-weight average. CE is subclass CE.}
+\caption{CLIP subclass evaluation using the highest-probability label. Known is
+familiar subclass accuracy and Novel is novel detection. Balanced uses a 50\%
+novel prior. CE is subclass cross-entropy.}
 \label{tab:subclass}\input{generated/subclass.tex}
 \end{table}
 
-Balanced prototypes beat heads by mean accuracy on split 42 and lose on split 43.
-Class means avoid head optimization and expose direct similarity scores, but
-discard within-class variation; a wrong parent also excludes the correct subclass.
-The broader policy search selects heads with a balanced cutoff on validation in
-split 42, but prototypes with balanced argmax in split 43. We do not replace these
-choices with evaluation-only winners.
+With equal-prior calibration, prototypes detected more novel subclasses and
+had lower familiar accuracy than linear heads on both splits for both encoders.
+For ResNet-18 on split 42, novel detection rose from 67.08\% to 77.22\%, while
+familiar accuracy fell from 78.39\% to 77.34\%. Prototypes avoid training a
+linear head, and a wrong superclass choice rules out the correct subclass.
+The comparison measures the combined effect of the classifier, parent routing,
+and novelty score.
 \begin{table}[ht]
 \caption{Frozen encoder comparison with equal-prior calibration; definitions
 match Table~\ref{tab:subclass}. Architecture and pretraining vary together.}
@@ -233,28 +242,35 @@ Split & Encoder & Known & Novel & Mean & CE \\\midrule
 43 & ResNet-18 & 78.08 & 70.30 & 74.19 & 0.5756 \\\bottomrule
 \end{tabular}\end{center}
 \end{table}
-Table~\ref{tab:encoders} shows no consistent fine-grained encoder winner. ResNet
-heads correctly classify 386/406 familiar split-43 examples before rejection,
-but empirical calibration then rejects every image. Balanced mapping recovers
-317 correct familiar predictions while rejecting 70.30\% of unfamiliar examples.
-Of 84 familiar images rejected under this map, 69 had the correct raw top class;
-only five familiar images were accepted under a wrong class. Of 311 unfamiliar
-images accepted, 310 were assigned a subclass under the correct superclass.
-These errors distinguish rejection mistakes from ordinary classification errors
-and show why fine novelty cannot be inferred from coarse correctness.
+The encoder with higher mean accuracy changes between splits
+(Table~\ref{tab:encoders}). On split 43, empirical calibration assigned more than
+50\% novel probability to every ResNet-18 prediction, so every image was labeled
+novel. Equal-prior calibration recovered 317 correct familiar predictions and
+detected 70.30\% of novel images. Of 84 familiar images still rejected, 69 had
+the correct raw top class. Of 311 novel images accepted, 310 were assigned a
+subclass under the correct superclass.
+
+With equal-prior calibration, familiar-image CE fell from 1.239 to 0.749 on
+this ResNet-18 split, while novel-image CE rose from 0.244 to 0.509. Novel
+images made up 1,047 of the 1,453 examples, so overall CE rose.
 
 \subsection{Fine-tuning favors familiar classes}
 \begin{table}[ht]
 \caption{CLIP final-block adaptation. Epoch zero retains the frozen starting
-model; all recipes use equal-prior novelty calibration.}
+model. Balanced selection uses mean familiar and novel validation accuracy.
+All recipes use equal-prior novelty calibration.}
 \label{tab:finetuning}\input{generated/finetuning.tex}
 \end{table}
 Known-loss selection raises familiar CLIP accuracy from 80.73\% to 85.68\% and
 82.02\% to 88.42\%, but lowers novel detection from 62.11\% to 53.11\% and 76.79\%
-to 61.89\% (Table~\ref{tab:finetuning}). CE worsens on both splits. ResNet shows the
-same direction: familiar accuracy reaches 84.64\%/84.24\%, while novel detection
-falls to 60.86\%/61.22\%. Known-label checkpoint loss therefore rewards a different
-objective from recognizing and rejecting unfamiliar classes together.
+to 61.89\% (Table~\ref{tab:finetuning}). CLIP's CE worsens on both splits.
+ResNet-18 shows the same trade-off. On split 42, familiar accuracy rises from
+78.39\% to 84.64\%, and novel detection falls from 67.08\% to 60.86\%.
+On split 43, the frozen and fine-tuned ResNet-18 models each correctly named 386 of
+406 familiar images before rejection. After rejection, fine-tuning increased
+correct familiar predictions from 317 to 342 and reduced correct novel
+detections from 736 to 641 out of 1,047. More correct familiar predictions
+passed rejection, and more novel images were accepted as familiar.
 
 At the original rates, balanced validation selection retains frozen CLIP on both
 splits and frozen ResNet on split 43. ResNet split 42 selects epoch two: familiar
@@ -267,34 +283,50 @@ These recipes do not establish a general benefit or harm from fine-tuning.
 
 \subsection{Augmentation yields modest, mixed changes}
 \begin{table}[ht]
-\caption{Frozen CLIP augmentation with matched controls and equal-prior
-calibration. Epoch is the selected head-training epoch.}
+\caption{Augmentation with a frozen CLIP encoder and trained heads.
+Both conditions use equal-prior calibration. Epoch is the selected head-training
+epoch.}
 \label{tab:augmentation}\input{generated/augmentation.tex}
 \end{table}
 For CLIP, augmentation changes mean accuracy by +.31 and -.56 percentage points
 on splits 42 and 43, respectively; CE improves slightly on both
-(Table~\ref{tab:augmentation}). Both augmented final-block runs retain epoch zero.
-Their selected predictions therefore equal the frozen baseline, without implying
-that all discarded candidates have identical performance. ResNet's frozen-head
-mean rises by about .2 points on each split: familiar/novel accuracy changes from
-78.39\%/67.08\% to 79.95\%/65.93\% on split 42 and from 78.08\%/70.30\% to
-78.33\%/70.49\% on split 43; CE also decreases slightly. Fixed mild augmentation
-can alter probability quality without reliably improving novel detection. These
-small differences lack an uncertainty estimate.
+(Table~\ref{tab:augmentation}). Both augmented final-block runs retain the
+frozen starting checkpoint. With ResNet-18, augmentation raises mean accuracy
+by about 0.2 points on each split and slightly lowers CE. On split 42, it gives
+six more correct familiar predictions and 12 fewer novel detections. On split
+43, it gives one more correct familiar prediction and two more novel detections.
+These small differences come from one seed and two overlapping splits.
 
 \subsection{Coarse novelty exposes a larger encoder difference}
 \begin{table}[ht]
-\caption{Frozen CLIP whole-superclass evaluation. Known: accuracy within familiar
-superclasses; Novel: held-out superclass rejection. Accuracy uses explicit
-hierarchical gate labels; CE uses the heuristic coarse probability map.}
-\label{tab:superclass}\input{generated/superclass.tex}
+\caption{Superclass holdouts with frozen encoders. Known is familiar superclass
+accuracy and Novel is held-out superclass detection. Accuracy uses the gate's
+hard labels. CE uses the heuristic superclass probabilities.}
+\label{tab:superclass}
+\begin{center}\small
+\begin{tabular}{llrrrrrr}
+\toprule
+& & \multicolumn{3}{c}{CLIP} & \multicolumn{3}{c}{ResNet-18} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}
+Held out & Method & Known & Novel & CE & Known & Novel & CE \\
+\midrule
+Bird & Heads & 93.74 & 99.35 & 0.3252 & 91.97 & 91.46 & 0.3668 \\
+Bird & Prototypes & 93.65 & 99.84 & 0.1485 & 88.33 & 76.86 & 0.4154 \\
+Dog & Heads & 92.82 & 98.61 & 0.3858 & 94.23 & 73.37 & 0.4257 \\
+Dog & Prototypes & 87.49 & 99.95 & 0.1921 & 94.12 & 96.02 & 0.2435 \\
+Reptile & Heads & 97.03 & 95.92 & 0.2769 & 99.41 & 12.83 & 1.4184 \\
+Reptile & Prototypes & 90.49 & 91.89 & 0.3643 & 97.62 & 45.62 & 0.6541 \\
+\bottomrule
+\end{tabular}\end{center}
 \end{table}
 Across folds, CLIP heads average 94.53\% familiar superclass accuracy and 97.96\%
 novel detection; prototypes average 90.54\%/97.23\% (Table~\ref{tab:superclass}).
 ResNet heads average 95.20\%/59.22\%, and prototypes 93.36\%/72.84\%. These are
 unweighted averages of overlapping folds. The largest difference is reptiles:
 ResNet heads reject only 302/2,354 (12.83\%) and assign 1,981 to bird; CLIP detects
-95.92\% under the same protocol. Familiar coarse accuracy alone misses this failure.
+95.92\% under the same protocol. On held-out reptiles, the median confidence
+of ResNet-18 heads in their preferred familiar superclass was 98.36\%. The gate
+accepted predictions at 80.55\% confidence or higher, so many reptiles passed.
 
 Strong coarse detection also need not imply fine recognition. In the bird-held-out
 fold, CLIP prototypes recognize only 25.37\% of familiar subclasses while rejecting
@@ -312,30 +344,30 @@ novel positives, and independent heads can violate the hierarchy: the initial
 fine-tuned CLIP split-42 report contains one such violation. Our mild saved-view
 recipe does not test all augmentation policies or adaptation schedules.
 
-The supplied notebook is a CNN demo rather than the official CLIP implementation.
+The competition reports a CLIP ViT-B/32 baseline on its test set. Our results
+come from local holdouts with different class mixtures. The supplied notebook
+demonstrates a CNN, so a matched comparison with the official baseline remains
+open.
 The example lists 12,377 filenames, but the test archive contains 11,180 images;
 1,197 names lack images, and probability submission columns are unspecified.
-Consequently, we report local comparisons, not an official baseline improvement.
 The all-class refit and internal test export are complete, but rejection-calibration
-transfer after refitting remains unvalidated. Official submission awaits a confirmed
-schema and filename list; missing images receive no fabricated predictions.
+transfer after refitting remains unvalidated. Official submission awaits a
+confirmed schema and filename list.
 
-Our principal finding is that familiar classification, novel rejection, and
-probability quality are distinct objectives. Frozen features provide strong
-baselines; known-loss fine-tuning improves familiar accuracy while reducing
-rejection, and augmentation offers only modest, inconsistent changes. Hierarchical
-prototypes and calibration priors change the operating trade-off, but their
-ranking depends on held-out classes. Evaluating both taxonomy levels and both
-familiar and unfamiliar images is more informative than increasing model
-complexity or optimizing one headline accuracy.
+We found that familiar accuracy can rise because the model accepts more of its
+predictions, even when novel detection falls. Prototypes and calibration changed
+this trade-off, and augmentation had small, mixed effects. We report familiar
+accuracy, novel detection, and CE separately at both label levels because
+improving one measure can come at the expense of another.
 
 \paragraph{Reproducibility and contributions.}
 The accompanying repository records configuration paths, seeds, preprocessing,
 label order, checkpoints, predictions, metrics, hashes, and dependency versions.
-Device selection supports CUDA, MPS, and CPU; our runs use local MPS. CLIP tables
-are generated from saved metric files with source checksums; ResNet summaries
-come from Emma's recorded runs. Split, data-integrity, training, and report checks
-pass 70 tests. Tracked tables allow PDF rebuilding without distributing raw data
+Device selection supports CUDA, MPS, and CPU; our runs use local MPS. The
+repository includes generated CLIP tables with source checksums and records the
+ResNet-18 results in the reproduction instructions. The 70 tests cover splits,
+data integrity, training, and report generation. Tracked tables allow PDF
+rebuilding without distributing raw data
 or weights. Rumeet developed the shared data/evaluation pipeline and conducted the
 CLIP experiments. Emma extended the pipeline to ResNet-18, conducted its head,
 prototype, rejection, fine-tuning, and augmentation experiments, and implemented
