@@ -30,8 +30,9 @@ model. Reweighting novelty calibration improves their balance but worsens
 cross-entropy, while augmentation produces small, mixed accuracy changes. CLIP
 strongly outperforms ResNet-18 on held-out reptile detection under our coarse-gate
 protocol, although neither encoder consistently wins the fine-grained comparison.
-These exploratory local results show why familiar accuracy, novel rejection, and
-probability quality must be evaluated separately.
+On the leaderboard, combining confidence with training-image similarity improves
+familiar subclass accuracy from 78.97\% to 89.48\% and reduces novel subclass
+detection from 94.79\% to 92.54\%.
 \end{abstract}
 
 \section{Introduction and related work}
@@ -178,10 +179,9 @@ heads, recomputing only sampled variants through the frozen prefix each epoch.
 This avoids storing all variants' large activations. No evaluation score selects
 an augmentation recipe or cutoff for this comparison.
 
-\subsection{Final all-class refit}
-We chose frozen CLIP heads without augmentation as a simple deployment
-configuration; no adaptation recipe consistently improved our local trade-off.
-The final heads train on all 6,288 labeled images and all 87 subclasses for 97
+\subsection{All-class refits}
+Our initial all-class model used frozen CLIP and trained heads on the original
+images. These heads train on all 6,288 labeled images and all 87 subclasses for 97
 epochs, the mean of the original selected epochs 96 and 98, using the same
 optimizer settings. No labeled validation partition remains for this model.
 Rejection transfers from 3,087 calibration prediction occurrences pooled across
@@ -198,6 +198,15 @@ confidence and 50\% at a positive cutoff. An unlabeled sanity check motivated th
 anchor; no cutoff was retuned on test data. Transfer from 57 known subclasses per
 proxy to 87 final subclasses is unvalidated. We prepared labels and probabilities
 for 11,180 downloaded test images, without claiming test accuracy or CE.
+
+For v4 we used distance to the 20th nearest CLIP training image for superclass
+rejection and trained a subclass head on combined CLIP and DINOv2 features.
+V5 uses the same head training recipe and superclass decisions. For the predicted
+subclass, we measure the average distance to its five nearest training examples
+and account for how much that subclass usually varies. We compare both this
+distance and the classifier's confidence with familiar calibration images and
+give them equal weight. We fit the final rejection rule using labeled calibration
+images from splits 45 and 46, then refit the head on all 87 subclasses.
 
 \section{Results and analysis}
 \subsection{Rejection and encoder choice}
@@ -302,6 +311,24 @@ fold, CLIP prototypes recognize only 25.37\% of familiar subclasses while reject
 dominate these evaluations, making overall fine accuracy an especially poor
 summary of familiar subclass performance.
 
+\subsection{Combining confidence and distance for subclass rejection}
+We noticed a weakness in v4 when we examined its familiar-subclass mistakes.
+Across two local splits, in 143 of 158 familiar-image errors the classifier had
+already picked the correct subclass. V4 labeled those images novel because its
+confidence was too low. Accepting lower-confidence predictions helped familiar
+accuracy but missed more novel subclasses. This motivated us to use similarity
+to training examples as a second signal for deciding when to keep a prediction.
+We started with equal weight to balance the two signals. Giving distance more
+weight scored slightly higher on splits 45 and 46, while equal weights gave
+a higher mean of familiar accuracy and novel detection on fresh split 47.
+
+The strength of the combined rule was that it kept more correct familiar
+predictions. On the leaderboard, familiar subclass accuracy rose from 78.97\%
+to 89.48\%, and overall subclass accuracy rose from 91.42\% to 91.89\%. The
+weakness was that it accepted more unfamiliar images. Novel subclass detection
+fell from 94.79\% to 92.54\%. The equal-weight mean of familiar accuracy and novel
+detection rose from 86.88\% to 91.01\%. Overall superclass accuracy stayed at 96.69\%.
+
 \section{Limitations, conclusion, and reproducibility}
 The calibration partition supports checkpoint selection and novelty fitting,
 which can introduce optimism; follow-up choices also reflect prior evaluation
@@ -312,13 +339,10 @@ novel positives, and independent heads can violate the hierarchy: the initial
 fine-tuned CLIP split-42 report contains one such violation. Our mild saved-view
 recipe does not test all augmentation policies or adaptation schedules.
 
-The supplied notebook is a CNN demo rather than the official CLIP implementation.
-The example lists 12,377 filenames, but the test archive contains 11,180 images;
-1,197 names lack images, and probability submission columns are unspecified.
-Consequently, we report local comparisons, not an official baseline improvement.
-The all-class refit and internal test export are complete, but rejection-calibration
-transfer after refitting remains unvalidated. Official submission awaits a confirmed
-schema and filename list; missing images receive no fabricated predictions.
+The supplied notebook implements a CNN. The example lists 12,377
+filenames, and the archive contains 11,180 images. The submitted CSV covers
+the available images. We report leaderboard accuracy for our two versions.
+The hard-label export provides no leaderboard cross-entropy comparison.
 
 Our principal finding is that familiar classification, novel rejection, and
 probability quality are distinct objectives. Frozen features provide strong
@@ -334,12 +358,12 @@ The accompanying repository records configuration paths, seeds, preprocessing,
 label order, checkpoints, predictions, metrics, hashes, and dependency versions.
 Device selection supports CUDA, MPS, and CPU; our runs use local MPS. CLIP tables
 are generated from saved metric files with source checksums; ResNet summaries
-come from Emma's recorded runs. Split, data-integrity, training, and report checks
-pass 70 tests. Tracked tables allow PDF rebuilding without distributing raw data
-or weights. Rumeet developed the shared data/evaluation pipeline and conducted the
+come from Emma's recorded runs. Tracked tables allow PDF rebuilding without
+distributing raw data or weights. Rumeet developed the shared data/evaluation pipeline and conducted the
 CLIP experiments. Emma extended the pipeline to ResNet-18, conducted its head,
 prototype, rejection, fine-tuning, and augmentation experiments, and implemented
-the shared saved-view augmentation. Both contributed analysis and report text.
+the shared saved-view augmentation. Emma developed the combined subclass
+rejection rule for v5. Both contributed analysis and report text.
 
 \clearpage
 \begin{thebibliography}{9}
