@@ -6,15 +6,16 @@ prototypes change that trade-off?
 
 ## Current state
 
-The data audit, two subclass novelty splits, three superclass novelty folds,
+The data audit, subclass novelty splits, three superclass novelty folds,
 and frozen CLIP head/prototype comparisons are complete. Final-block fine-tuning
 and two validation-selection recipes did not establish an improvement over frozen
 CLIP. The latest conservative recipe is documented below. The frozen ResNet-18
 heads have local results on both subclass splits with empirical- and equal-prior
 calibration. The final CLIP augmentation comparison is complete, with small mixed
 effects on frozen heads and no validation-selected fine-tuning improvement. The
-completed report is in `report/main.tex`. The final all-class model and internal
-test predictions are now prepared; official scoring remains pending.
+report is in `report/main.tex`. The leaderboard records v4 and v5 results.
+V5 combined confidence and class-relative distance for subclass rejection
+and improved overall subclass accuracy from 91.42% to 91.89%.
 
 Dataset link from the competition handout:
 <https://drive.google.com/drive/folders/1pu04H7-4pCamLKD3MyeybogXIZ2uZcgx?usp=sharing>
@@ -1003,12 +1004,9 @@ The outputs are in the run directories specified in the four configs.
 
 ## Report and submission work
 
-The report in `report/main.tex` covers the completed local study, with abstract,
-related work, model equations, protocols, both encoders, fine-tuning, augmentation,
-error analysis, conclusions, limitations, and contributions. Its main text fits the
-recommended 4–6 pages, followed by references. The all-class refit and internal test export are complete; official evaluation
-and rejection-calibration transfer remain unvalidated and are explicitly disclosed. The results are not an official leaderboard
-comparison. Build the PDF without data or model artifacts using the tracked tables:
+The report in `report/main.tex` covers the local study and the v4 and v5
+leaderboard results. Both submissions used hard labels. Build the PDF
+without data or model artifacts using the tracked tables.
 
 ```sh
 make -C report pdf
@@ -1034,18 +1032,8 @@ with named authors and the Preprint footer suppressed in the report source;
 its source and checksums are in `report/template_provenance.json`.
 Confirm equivalence to the course-hosted style before final submission.
 
-Immediate remaining tasks:
-
-1. Review the completed local-study report together, including the contribution statement.
-2. Obtain the official CLIP baseline implementation and leaderboard instructions.
-3. Clarify the 1,197 example filenames absent from the test archive, output ordering,
-   class/probability columns, and whether hard labels accompany probabilities.
-4. Final refit completed: proxy calibration is transferred with explicit assumptions;
-   assess it on official labels if evaluation becomes available.
-5. Adapt the completed internal test export to the confirmed official schema and
-   authoritative image list, without fabricating predictions for missing images.
-6. Package the report and reproducible code for submission; resolve any new official
-   evaluation information before adding claims or results.
+Open questions are the official CLIP baseline implementation, the
+probability submission schema, and the 1,197 extra filenames in the example.
 
 Suggested clarification to course staff (draft only; not sent):
 "Our downloaded test archive contains 11,180 images, but the example predictions
@@ -1229,3 +1217,103 @@ New tests exercise full offline proxy fitting, all-class refit and reload, test
 inference, label coverage, normalized probabilities, hierarchy constraints,
 missing-file reporting, output protection, and corrupted-checkpoint rejection.
 The coarse probability anchor has a regression test. All 70 tests pass.
+
+## V5 combined subclass rejection
+
+V4 uses CLIP's 20-neighbor superclass gate and a linear subclass head on
+concatenated frozen CLIP and DINOv2 features. V5 keeps that classifier recipe
+and the superclass predictions. For each predicted subclass, it computes
+the mean cosine distance to its five nearest examples from the training set.
+It subtracts the training subclass's median distance and divides by its
+interquartile range. The reference distances exclude self-matches. The two
+signals are one minus classifier confidence and this class-relative distance.
+Their ranks among familiar calibration scores receive equal weight.
+
+Match the confidence-only rule's calibration novel detection count before
+comparing the rules on evaluation labels. At the submitted v4 cutoff, 143
+of 158 familiar errors on splits 42 and 43 came from correct subclass choices
+that the confidence threshold rejected. On split 42, lowering the required
+confidence from 99.27% to 92% increased familiar accuracy from 79.43% to
+94.79% and reduced novel detection from 79.14% to 57.70%.
+
+The table compares v4-style confidence with the 50/50 rule. Each row uses
+that split's calibration data for threshold selection. Mean gives familiar
+accuracy and novel detection equal weight.
+
+| Split | Familiar accuracy | Novel detection | Mean |
+|---|---:|---:|---:|
+| 45 | 86.22% → 89.97% | 71.89% → 81.55% | 79.05% → 85.76% |
+| 46 | 78.05% → 88.05% | 82.55% → 82.65% | 80.30% → 85.35% |
+| 47 | 84.60% → 93.99% | 84.12% → 80.76% | 84.36% → 87.38% |
+
+Distance alone produced mixed results on splits 42–44, including a mean
+change of 87.43% to 87.04% on split 44. The 25%, 50%, and 75% confidence weights
+scored 85.95%, 85.56%, and 83.32% on average across splits 45 and 46. We
+compared the best development weight with 50/50 on fresh split 47. Giving
+confidence 25% kept four more correct familiar predictions than 50/50
+and detected 26 fewer novel images, for a mean of 86.72%.
+
+| Leaderboard version | Superclass accuracy | Familiar subclass accuracy | Novel subclass detection | Overall subclass accuracy | Equal-weight subclass mean |
+|---|---:|---:|---:|---:|---:|
+| V4 confidence | 96.69% | 78.97% | 94.79% | 91.42% | 86.88% |
+| V5 combined | 96.69% | 89.48% | 92.54% | 91.89% | 91.01% |
+
+### Reproduce the v5 runs
+
+Use the audited original images and the requirements above. Generate the
+feature caches, splits, and CLIP heads if they are absent. The original
+split-42 and split-43 CLIP heads are also required for the v4 controls.
+
+```sh
+uv sync --extra ml --locked
+uv run --extra ml --locked nndl-features --config configs/features.toml
+uv run --extra ml --locked nndl-features --config configs/features_dinov2.toml
+
+for seed in 44 45 46 47; do
+  uv run --extra ml --locked nndl-split --config "configs/splits_seed${seed}.toml"
+  uv run --extra ml --locked nndl-train-heads --config "configs/train_heads_split${seed}.toml"
+done
+
+uv run --extra ml --locked python -m nndl.v5 evaluate \
+  --heads configs/train_heads.toml configs/train_heads_split43.toml configs/train_heads_split44.toml \
+  --weights 0 --confidence-cutoffs 0.92 0.9927 --output artifacts/runs/v5/distance_only.json
+uv run --extra ml --locked python -m nndl.v5 evaluate \
+  --heads configs/train_heads_split45.toml configs/train_heads_split46.toml \
+  --weights 0 0.25 0.5 0.75 --output artifacts/runs/v5/development.json
+uv run --extra ml --locked python -m nndl.v5 evaluate \
+  --heads configs/train_heads_split47.toml --weights 0.25 0.5 \
+  --output artifacts/runs/v5/holdout47.json
+```
+
+Reproduce v4's training budget and superclass decisions, then fit and
+export v5 using two distinct new output directories. The superclass CSV's
+subclass labels are ignored. Its confidence cutoff is supplied for the v3
+exporter's own subclass column.
+
+```sh
+uv run --extra ml --locked python -m nndl.fusion \
+  --heads configs/train_heads.toml configs/train_heads_split43.toml \
+  --dino configs/features_dinov2.toml --output artifacts/runs/v5/v4_controls.json
+uv run --extra ml --locked python -m nndl.final_model train --config configs/final_train.toml
+uv run --extra ml --locked nndl-features --config configs/features_test.toml
+uv run --extra ml --locked nndl-features --config configs/features_dinov2_test.toml
+uv run --extra ml --locked python -m nndl.knn_export \
+  --train configs/final_train.toml --predict configs/final_predict.toml \
+  --k 20 --minimum 0.92 --output artifacts/runs/v5/v3_parents.csv
+uv run --extra ml --locked python -m nndl.v5 fit \
+  --heads configs/train_heads_split45.toml configs/train_heads_split46.toml \
+  --v4-results artifacts/runs/v5/v4_controls.json --output artifacts/runs/v5/model
+uv run --extra ml --locked python -m nndl.v5 export \
+  --model artifacts/runs/v5/model --parents artifacts/runs/v5/v3_parents.csv \
+  --output artifacts/predictions/v5
+```
+
+`fit` uses only the training and calibration partitions of the two proxies.
+The pooled cutoff was 0.833965 and matched the 1,966 of 2,148 novel cases
+detected by the confidence rules. The final subclass head trains on all
+6,288 labeled images across 87 subclasses for 96 epochs. As in v4, the
+calibration transfers from models with 57 known subclasses to the all-class
+head. The exported `submission.csv` follows the v4 filename order and covers
+the 11,180 available test images. Coverage metadata lists the 1,197 extra
+filenames in the sample. The commands save checkpoints, calibration, metrics,
+and predictions in Git-ignored directories.
