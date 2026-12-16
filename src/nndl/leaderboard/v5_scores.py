@@ -3,8 +3,8 @@
 from dataclasses import dataclass
 
 import numpy as np
-from numpy.typing import NDArray
 import torch
+from numpy.typing import NDArray
 from torch import Tensor
 from torch.nn.functional import normalize
 
@@ -15,7 +15,10 @@ NEIGHBORS = 5
 
 
 def class_relative_distance(
-    reference: Tensor, reference_labels: Labels, queries: Tensor, predicted: Labels,
+    reference: Tensor,
+    reference_labels: Labels,
+    queries: Tensor,
+    predicted: Labels,
 ) -> Scores:
     reference = normalize(reference, dim=1)
     queries = normalize(queries, dim=1)
@@ -46,8 +49,10 @@ class NoveltyScores:
 
     @classmethod
     def concatenate(cls, scores: list["NoveltyScores"]) -> "NoveltyScores":
-        return cls(np.concatenate([item.confidence for item in scores]),
-                   np.concatenate([item.distance for item in scores]))
+        return cls(
+            np.concatenate([item.confidence for item in scores]),
+            np.concatenate([item.distance for item in scores]),
+        )
 
     def familiar_reference(self, familiar: Flags) -> "NoveltyScores":
         if not familiar.any():
@@ -55,7 +60,9 @@ class NoveltyScores:
         return NoveltyScores(np.sort(self.confidence[familiar]), np.sort(self.distance[familiar]))
 
     def mix(self, reference: "NoveltyScores", weight: float) -> Scores:
-        confidence = np.searchsorted(reference.confidence, self.confidence, side="right") / len(reference.confidence)
+        confidence = np.searchsorted(reference.confidence, self.confidence, side="right") / len(
+            reference.confidence
+        )
         distance = np.searchsorted(reference.distance, self.distance, side="right") / len(reference.distance)
         return weight * confidence + (1 - weight) * distance
 

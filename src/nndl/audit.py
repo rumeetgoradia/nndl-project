@@ -1,10 +1,10 @@
 """Audit the course's flat image folders and CSV annotations without modifying data."""
 
 import argparse
-from collections import Counter, defaultdict
 import csv
 import hashlib
 import json
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from PIL import Image
@@ -71,8 +71,12 @@ def audit(config: AuditConfig) -> dict:
         row, error = inspect_image(root / annotation["image"], annotation["image"])
         superclass = super_map[annotation["superclass_index"]]
         subclass = sub_map[annotation["subclass_index"]]
-        row.update(superclass_index=annotation["superclass_index"], superclass=superclass,
-                   subclass_index=annotation["subclass_index"], subclass=subclass)
+        row.update(
+            superclass_index=annotation["superclass_index"],
+            superclass=superclass,
+            subclass_index=annotation["subclass_index"],
+            subclass=subclass,
+        )
         if row["sha256"]:
             hashes[row["sha256"]].append(row["path"])
         if error:
@@ -94,8 +98,11 @@ def audit(config: AuditConfig) -> dict:
         "errors": errors,
         "exact_duplicate_groups": [values for values in hashes.values() if len(values) > 1],
         "unannotated_images": sorted(
-            p.relative_to(root).as_posix() for p in root.rglob("*")
-            if p.is_file() and p.suffix.lower() in EXTENSIONS and p.relative_to(root).as_posix() not in annotation_name_set
+            p.relative_to(root).as_posix()
+            for p in root.rglob("*")
+            if p.is_file()
+            and p.suffix.lower() in EXTENSIONS
+            and p.relative_to(root).as_posix() not in annotation_name_set
         ),
         "subclass_to_superclass": {key: next(iter(values)) for key, values in sorted(parents.items())},
         "superclass_mapping": super_map,
@@ -123,19 +130,31 @@ def audit(config: AuditConfig) -> dict:
             else:
                 test_dimensions[f"{row['width']}x{row['height']}"] += 1
         example = config.example_predictions
-        example_names = [row["image"] for row in read_csv(example, {"image"})] if example is not None else None
+        example_names = (
+            [row["image"] for row in read_csv(example, {"image"})] if example is not None else None
+        )
         test_names = {row["path"] for row in test_rows}
         summary["test"] = {
-            "image_count": len(test_rows), "errors": test_errors, "dimensions": dict(test_dimensions),
+            "image_count": len(test_rows),
+            "errors": test_errors,
+            "dimensions": dict(test_dimensions),
             "exact_duplicate_groups": [values for values in test_hashes.values() if len(values) > 1],
             "train_test_exact_duplicates": [
                 {"train": hashes[digest], "test": test_hashes[digest]}
                 for digest in sorted(hashes.keys() & test_hashes.keys())
             ],
             "example_prediction_rows": len(example_names) if example_names is not None else None,
-            "example_duplicate_names": sorted(name for name, count in Counter(example_names).items() if count > 1) if example_names is not None else None,
-            "example_names_missing_from_test": sorted(set(example_names) - test_names) if example_names is not None else None,
-            "test_names_missing_from_example": sorted(test_names - set(example_names)) if example_names is not None else None,
+            "example_duplicate_names": sorted(
+                name for name, count in Counter(example_names).items() if count > 1
+            )
+            if example_names is not None
+            else None,
+            "example_names_missing_from_test": sorted(set(example_names) - test_names)
+            if example_names is not None
+            else None,
+            "test_names_missing_from_example": sorted(test_names - set(example_names))
+            if example_names is not None
+            else None,
         }
     output.mkdir(parents=True, exist_ok=True)
     with (output / config.train_manifest).open("w", newline="", encoding="utf-8") as target:
@@ -160,10 +179,14 @@ def main():
         summary = audit(config)
     except (ValueError, OSError, KeyError) as error:
         parser.error(str(error))
-    print(f"Images: {summary['image_count']}; superclasses: {len(summary['superclass_counts'])}; "
-          f"subclasses: {len(summary['subclass_counts'])}")
-    print(f"Unreadable images: {len(summary['errors'])}; "
-          f"duplicate groups: {len(summary['exact_duplicate_groups'])}")
+    print(
+        f"Images: {summary['image_count']}; superclasses: {len(summary['superclass_counts'])}; "
+        f"subclasses: {len(summary['subclass_counts'])}"
+    )
+    print(
+        f"Unreadable images: {len(summary['errors'])}; "
+        f"duplicate groups: {len(summary['exact_duplicate_groups'])}"
+    )
     print(f"Audit saved to {config.output_directory}")
     if summary["errors"] or summary.get("test", {}).get("errors"):
         raise SystemExit(1)

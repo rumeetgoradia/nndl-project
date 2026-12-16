@@ -1,9 +1,30 @@
+# Local environment and caches
 .venv/
 __pycache__/
 *.py[cod]
-.DS_Store
-data/
-artifacts/
-checkpoints/
 *.egg-info/
-output/
+.ruff_cache/
+.pytest_cache/
+.DS_Store
+.env
+.env.*
+.gitkeep
+
+# Datasets, weights, run outputs and report builds
+/data/
+/artifacts/
+/checkpoints/
+/output/
+*.aux
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.synctex.gz
+*.toc
+
+# Course materials kept locally
+/NNDL_Multi-label_Classification_Competition.pdf
+/NNDL_Project_Proposal.pdf
+/project_handout.pdf
+/tutorial-TransferLearning_NNDL.pdf

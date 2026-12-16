@@ -1,10 +1,10 @@
 """Small fixtures cover data integrity failures without using the course dataset."""
 
-from dataclasses import replace
-from pathlib import Path
 import csv
 import tempfile
 import unittest
+from dataclasses import replace
+from pathlib import Path
 
 from PIL import Image
 
@@ -31,15 +31,20 @@ class AuditTests(unittest.TestCase):
         self.annotations = self.base / "labels.csv"
         self.super_map = self.base / "coarse.csv"
         self.sub_map = self.base / "fine.csv"
-        write_csv(self.super_map, ["index", "class"], [{"index": 4, "class": "dog"}, {"index": 9, "class": "bird"}])
+        write_csv(
+            self.super_map, ["index", "class"], [{"index": 4, "class": "dog"}, {"index": 9, "class": "bird"}]
+        )
         write_csv(self.sub_map, ["index", "class"], [{"index": 12, "class": "beagle"}])
         self.rows = [{"image": "a.png", "superclass_index": 4, "subclass_index": 12}]
         self.write_annotations()
         Image.new("RGB", (8, 8), "red").save(self.train / "a.png")
         self.config = AuditConfig(
-            train_images=self.train, train_annotations=self.annotations,
-            superclass_mapping=self.super_map, subclass_mapping=self.sub_map,
-            output_directory=self.base / "results", train_manifest="custom.csv",
+            train_images=self.train,
+            train_annotations=self.annotations,
+            superclass_mapping=self.super_map,
+            subclass_mapping=self.sub_map,
+            output_directory=self.base / "results",
+            train_manifest="custom.csv",
         )
 
     def write_annotations(self):
@@ -52,10 +57,12 @@ class AuditTests(unittest.TestCase):
         self.assertTrue((self.config.output_directory / "custom.csv").exists())
 
     def test_missing_and_corrupt_images_are_reported(self):
-        self.rows.extend([
-            {"image": "missing.png", "superclass_index": 4, "subclass_index": 12},
-            {"image": "bad.png", "superclass_index": 4, "subclass_index": 12},
-        ])
+        self.rows.extend(
+            [
+                {"image": "missing.png", "superclass_index": 4, "subclass_index": 12},
+                {"image": "bad.png", "superclass_index": 4, "subclass_index": 12},
+            ]
+        )
         self.write_annotations()
         (self.train / "bad.png").write_bytes(b"not an image")
         result = audit(self.config)
@@ -95,14 +102,14 @@ class AuditTests(unittest.TestCase):
         directory = self.base / "settings"
         directory.mkdir()
         path = directory / "data.toml"
-        path.write_text('''[paths]
+        path.write_text("""[paths]
 train_images = "../pictures"
 train_annotations = "../labels.csv"
 superclass_mapping = "../coarse.csv"
 subclass_mapping = "../fine.csv"
 [outputs]
 directory = "../results"
-''')
+""")
         config = load_config(path)
         self.assertEqual(config.train_images, self.train.resolve())
         self.assertEqual(audit(config)["image_count"], 1)

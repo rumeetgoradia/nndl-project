@@ -1,21 +1,20 @@
 """Create class-disjoint calibration/evaluation unknowns from an audited manifest."""
 
 import argparse
-from collections import Counter, defaultdict
 import csv
-from dataclasses import MISSING, asdict, dataclass, fields
 import hashlib
 import io
 import json
 import math
-from pathlib import Path
 import random
 import re
 import sys
 import tomllib
+from collections import Counter, defaultdict
+from dataclasses import MISSING, asdict, dataclass, fields
+from pathlib import Path
 
 from nndl.tables import read_csv
-
 
 PARTITIONS = ("train", "calibration", "evaluation")
 TARGET_FIELDS = ("partition", "novelty", "target_superclass_index", "target_subclass_index")
@@ -38,8 +37,13 @@ class SplitSettings:
             if type(value) is not int or (key != "seed" and value < 1):
                 raise ValueError(f"{key} must be an integer" + (" >= 1" if key != "seed" else ""))
         fractions = [self.known_calibration_fraction, self.known_evaluation_fraction]
-        if any(type(value) not in (int, float) or not math.isfinite(value) or not 0 < value < 1 for value in fractions):
-            raise ValueError("Known-class calibration/evaluation fractions must be finite and between 0 and 1.")
+        if any(
+            type(value) not in (int, float) or not math.isfinite(value) or not 0 < value < 1
+            for value in fractions
+        ):
+            raise ValueError(
+                "Known-class calibration/evaluation fractions must be finite and between 0 and 1."
+            )
         if sum(fractions) >= 1:
             raise ValueError("Known-class fractions must leave images for training.")
         if not isinstance(self.novel_subclass_index, str) or not self.novel_subclass_index.strip():
@@ -47,7 +51,9 @@ class SplitSettings:
         superclass_options = [self.held_out_superclass_index, self.novel_superclass_index]
         if any(value is not None for value in superclass_options):
             if any(not isinstance(value, str) or not value.strip() for value in superclass_options):
-                raise ValueError("Superclass folds require both held_out_superclass_index and novel_superclass_index strings.")
+                raise ValueError(
+                    "Superclass folds require both held_out_superclass_index and novel_superclass_index strings."
+                )
 
 
 @dataclass(frozen=True)
@@ -62,7 +68,10 @@ class SplitConfig:
         names = self.output_names
         if set(names) != {*PARTITIONS, "metadata"}:
             raise ValueError("[outputs] requires train, calibration, evaluation, and metadata filenames.")
-        if any(not isinstance(name, str) or not name or Path(name).name != name or name in {".", ".."} for name in names.values()):
+        if any(
+            not isinstance(name, str) or not name or Path(name).name != name or name in {".", ".."}
+            for name in names.values()
+        ):
             raise ValueError("Output names must be simple filenames without directories.")
         if len(set(names.values())) != len(names):
             raise ValueError("Output filenames must be distinct.")
@@ -74,7 +83,9 @@ def load_split_config(path: Path) -> SplitConfig:
     path = path.resolve()
     with path.open("rb") as source:
         document = tomllib.load(source)
-    if set(document) != {"paths", "split", "outputs"} or not all(isinstance(value, dict) for value in document.values()):
+    if set(document) != {"paths", "split", "outputs"} or not all(
+        isinstance(value, dict) for value in document.values()
+    ):
         raise ValueError("Expected exactly [paths], [split], and [outputs] sections.")
     paths, values, names = document["paths"], document["split"], document["outputs"]
     if set(paths) != {"manifest", "output_directory"}:
@@ -127,7 +138,9 @@ def generate_splits(rows: list[dict], settings: SplitSettings) -> tuple[dict, di
         if settings.novel_superclass_index in superclasses:
             raise ValueError("The novel superclass label is present in training annotations.")
         if len(superclasses) < 3:
-            raise ValueError("Superclass novelty folds require at least two known superclasses plus one held out.")
+            raise ValueError(
+                "Superclass novelty folds require at least two known superclasses plus one held out."
+            )
 
     rng = random.Random(settings.seed)
     result = {partition: [] for partition in PARTITIONS}
@@ -140,7 +153,7 @@ def generate_splits(rows: list[dict], settings: SplitSettings) -> tuple[dict, di
         if len(classes) <= n_cal + n_eval:
             raise ValueError(f"Superclass {superclass} has too few subclasses to retain known classes.")
         calibration_unknown = set(classes[:n_cal])
-        evaluation_unknown = set(classes[n_cal:n_cal + n_eval])
+        evaluation_unknown = set(classes[n_cal : n_cal + n_eval])
         for key in sorted(classes):
             images = sorted(by_class[key], key=lambda row: row["path"])
             if key in calibration_unknown or key in evaluation_unknown:
@@ -157,27 +170,39 @@ def generate_splits(rows: list[dict], settings: SplitSettings) -> tuple[dict, di
                     raise ValueError(f"Subclass {key[1]} has too few images for all three partitions.")
                 allocations = {
                     "calibration": images[:n_cal_images],
-                    "evaluation": images[n_cal_images:n_cal_images + n_eval_images],
-                    "train": images[n_cal_images + n_eval_images:],
+                    "evaluation": images[n_cal_images : n_cal_images + n_eval_images],
+                    "train": images[n_cal_images + n_eval_images :],
                 }
                 novelty = "seen"
             for partition, subset in allocations.items():
-                result[partition].extend({
-                    **row, "partition": partition, "novelty": novelty,
-                    "target_superclass_index": row["superclass_index"],
-                    "target_subclass_index": settings.novel_subclass_index if novelty == "novel_subclass" else row["subclass_index"],
-                } for row in subset)
+                result[partition].extend(
+                    {
+                        **row,
+                        "partition": partition,
+                        "novelty": novelty,
+                        "target_superclass_index": row["superclass_index"],
+                        "target_subclass_index": settings.novel_subclass_index
+                        if novelty == "novel_subclass"
+                        else row["subclass_index"],
+                    }
+                    for row in subset
+                )
 
     if held_out is not None:
         held_out_subclasses = []
         for key in sorted(by_class):
             if key[0] == held_out:
                 held_out_subclasses.append(key[1])
-                result["evaluation"].extend({
-                    **row, "partition": "evaluation", "novelty": "novel_superclass",
-                    "target_superclass_index": settings.novel_superclass_index,
-                    "target_subclass_index": settings.novel_subclass_index,
-                } for row in by_class[key])
+                result["evaluation"].extend(
+                    {
+                        **row,
+                        "partition": "evaluation",
+                        "novelty": "novel_superclass",
+                        "target_superclass_index": settings.novel_superclass_index,
+                        "target_subclass_index": settings.novel_subclass_index,
+                    }
+                    for row in by_class[key]
+                )
         class_roles["evaluation_unknown_superclass_subclasses"] = held_out_subclasses
 
     for partition in PARTITIONS:
@@ -186,7 +211,10 @@ def generate_splits(rows: list[dict], settings: SplitSettings) -> tuple[dict, di
         "protocol": "held_out_subclasses" if held_out is None else "held_out_superclass",
         "settings": {key: value for key, value in asdict(settings).items() if value is not None},
         "class_roles": {key: sorted(value) for key, value in class_roles.items()},
-        "counts": {key: {"total": len(value), **dict(Counter(row["novelty"] for row in value))} for key, value in result.items()},
+        "counts": {
+            key: {"total": len(value), **dict(Counter(row["novelty"] for row in value))}
+            for key, value in result.items()
+        },
         "limitations": [
             "This protocol evaluates novel subclasses within known superclasses, not novel superclasses.",
             "Novel proportions are determined by held-out classes and do not estimate the hidden test prior.",
@@ -194,12 +222,17 @@ def generate_splits(rows: list[dict], settings: SplitSettings) -> tuple[dict, di
         ],
     }
     if held_out is not None:
-        metadata["superclass_roles"] = {"known": sorted(superclasses - {held_out}), "evaluation_unknown": held_out}
+        metadata["superclass_roles"] = {
+            "known": sorted(superclasses - {held_out}),
+            "evaluation_unknown": held_out,
+        }
         metadata["limitations"][0] = (
             "No unknown superclass is available for calibration. Use a prespecified known-class acceptance rule; "
             "do not tune superclass novelty thresholds or novel-superclass probability calibration on the held-out superclass."
         )
-        metadata["limitations"].append("Keep model-selection rules fixed across folds; these folds share images and are not independent repetitions.")
+        metadata["limitations"].append(
+            "Keep model-selection rules fixed across folds; these folds share images and are not independent repetitions."
+        )
     return result, metadata
 
 
@@ -209,8 +242,11 @@ def save_splits(config: SplitConfig) -> dict:
     source = config.manifest.read_bytes()
     rows = read_csv(config.manifest, required)
     partitions, metadata = generate_splits(rows, config.settings)
-    metadata.update(manifest_sha256=hashlib.sha256(source).hexdigest(),
-                    python_version=sys.version.split()[0], output_names=config.output_names)
+    metadata.update(
+        manifest_sha256=hashlib.sha256(source).hexdigest(),
+        python_version=sys.version.split()[0],
+        output_names=config.output_names,
+    )
     payloads = {}
     for partition, subset in partitions.items():
         stream = io.StringIO(newline="")
@@ -218,12 +254,16 @@ def save_splits(config: SplitConfig) -> dict:
         writer.writeheader()
         writer.writerows(subset)
         payloads[config.output_names[partition]] = stream.getvalue().encode("utf-8")
-    metadata["output_sha256"] = {name: hashlib.sha256(content).hexdigest() for name, content in payloads.items()}
+    metadata["output_sha256"] = {
+        name: hashlib.sha256(content).hexdigest() for name, content in payloads.items()
+    }
     payloads[config.output_names["metadata"]] = (json.dumps(metadata, indent=2) + "\n").encode("utf-8")
     for name, content in payloads.items():
         destination = config.output_directory / name
         if destination.exists() and destination.read_bytes() != content:
-            raise ValueError(f"Refusing to replace different split output: {destination}. Choose a new output directory.")
+            raise ValueError(
+                f"Refusing to replace different split output: {destination}. Choose a new output directory."
+            )
     config.output_directory.mkdir(parents=True, exist_ok=True)
     for name, content in payloads.items():
         destination = config.output_directory / name

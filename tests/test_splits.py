@@ -1,11 +1,11 @@
 """Check experimental isolation and reproducibility on a tiny synthetic manifest."""
 
 import csv
-from dataclasses import replace
 import hashlib
-from pathlib import Path
 import tempfile
 import unittest
+from dataclasses import replace
+from pathlib import Path
 
 from nndl.splits import SplitConfig, SplitSettings, generate_splits, load_split_config, save_splits
 
@@ -16,11 +16,16 @@ def fixture_rows(superclasses=2):
         for subclass in range(6):
             for image in range(10):
                 name = f"{superclass}_{subclass}_{image}.jpg"
-                rows.append({
-                    "path": name, "sha256": hashlib.sha256(name.encode()).hexdigest(),
-                    "width": "64", "height": "64", "superclass_index": str(superclass),
-                    "subclass_index": str(superclass * 6 + subclass),
-                })
+                rows.append(
+                    {
+                        "path": name,
+                        "sha256": hashlib.sha256(name.encode()).hexdigest(),
+                        "width": "64",
+                        "height": "64",
+                        "superclass_index": str(superclass),
+                        "subclass_index": str(superclass * 6 + subclass),
+                    }
+                )
     return rows
 
 
@@ -75,10 +80,12 @@ class SplitTests(unittest.TestCase):
             generate_splits(corrupt, self.settings)
 
     def test_invalid_settings_and_small_classes_fail(self):
-        for settings in [replace(self.settings, known_evaluation_fraction=0.9),
-                         replace(self.settings, seed=True),
-                         replace(self.settings, calibration_unknown_per_superclass=6),
-                         replace(self.settings, novel_subclass_index="0")]:
+        for settings in [
+            replace(self.settings, known_evaluation_fraction=0.9),
+            replace(self.settings, seed=True),
+            replace(self.settings, calibration_unknown_per_superclass=6),
+            replace(self.settings, novel_subclass_index="0"),
+        ]:
             with self.assertRaises(ValueError):
                 generate_splits(self.rows, settings)
         sparse = [row for row in self.rows if row["path"].endswith("_0.jpg")]
@@ -89,7 +96,7 @@ class SplitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             config = base / "split.toml"
-            config.write_text('''[paths]
+            config.write_text("""[paths]
 manifest = "audit.csv"
 output_directory = "results"
 [split]
@@ -104,11 +111,15 @@ train = "fit.csv"
 calibration = "tune.csv"
 evaluation = "score.csv"
 metadata = "recipe.json"
-''')
+""")
             parsed = load_split_config(config)
             self.assertEqual(parsed.manifest, (base / "audit.csv").resolve())
             self.assertEqual(parsed.output_names["train"], "fit.csv")
-            config.write_text(config.read_text().replace('train = "fit.csv"', 'train = "audit.csv"').replace('output_directory = "results"', 'output_directory = "."'))
+            config.write_text(
+                config.read_text()
+                .replace('train = "fit.csv"', 'train = "audit.csv"')
+                .replace('output_directory = "results"', 'output_directory = "."')
+            )
             with self.assertRaisesRegex(ValueError, "overwrite"):
                 load_split_config(config)
 
@@ -120,14 +131,23 @@ metadata = "recipe.json"
                 writer = csv.DictWriter(target, fieldnames=list(self.rows[0]))
                 writer.writeheader()
                 writer.writerows(self.rows)
-            config = SplitConfig(manifest, base / "results", self.settings,
-                                 {**{key: f"{key}.csv" for key in ("train", "calibration", "evaluation")}, "metadata": "metadata.json"})
+            config = SplitConfig(
+                manifest,
+                base / "results",
+                self.settings,
+                {
+                    **{key: f"{key}.csv" for key in ("train", "calibration", "evaluation")},
+                    "metadata": "metadata.json",
+                },
+            )
             first = save_splits(config)
             payloads = {path.name: path.read_bytes() for path in config.output_directory.iterdir()}
             self.assertEqual(first, save_splits(config))
             with self.assertRaisesRegex(ValueError, "Refusing to replace"):
                 save_splits(replace(config, settings=replace(self.settings, seed=7)))
-            self.assertEqual(payloads, {path.name: path.read_bytes() for path in config.output_directory.iterdir()})
+            self.assertEqual(
+                payloads, {path.name: path.read_bytes() for path in config.output_directory.iterdir()}
+            )
 
     def test_superclass_is_evaluation_only_with_both_targets_novel(self):
         rows = fixture_rows(superclasses=3)
@@ -145,9 +165,11 @@ metadata = "recipe.json"
         self.assertEqual((partitions, metadata), generate_splits(list(reversed(rows)), settings))
 
     def test_invalid_superclass_settings_are_rejected(self):
-        for settings in [replace(self.settings, held_out_superclass_index="2"),
-                         replace(self.settings, held_out_superclass_index="9", novel_superclass_index="3"),
-                         replace(self.settings, held_out_superclass_index="2", novel_superclass_index="0")]:
+        for settings in [
+            replace(self.settings, held_out_superclass_index="2"),
+            replace(self.settings, held_out_superclass_index="9", novel_superclass_index="3"),
+            replace(self.settings, held_out_superclass_index="2", novel_superclass_index="0"),
+        ]:
             with self.assertRaises(ValueError):
                 generate_splits(fixture_rows(3), settings)
 

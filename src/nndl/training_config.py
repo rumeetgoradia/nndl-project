@@ -1,10 +1,10 @@
 """Configuration for the frozen-feature, subclass-novelty baseline."""
 
-from dataclasses import dataclass
 import math
-from pathlib import Path
 import re
 import tomllib
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 
@@ -38,7 +38,9 @@ def parse_augmentation(settings: dict, config_path: Path) -> AugmentationTrainin
     if type(probability) not in (int, float) or not 0 < probability <= 1:
         raise ValueError("augmentation.probability must be greater than 0 and at most 1.")
     return AugmentationTrainingConfig(
-        (config_path.resolve().parent / Path(feature_path).expanduser()).resolve(), index, float(probability),
+        (config_path.resolve().parent / Path(feature_path).expanduser()).resolve(),
+        index,
+        float(probability),
     )
 
 
@@ -48,30 +50,67 @@ def load_training_config(path: Path) -> TrainingConfig:
         document = tomllib.load(source)
     schema = {
         "paths": {"features_config", "train", "calibration", "evaluation", "output_directory"},
-        "training": {"device", "seed", "epochs", "patience", "batch_size", "learning_rate", "weight_decay", "superclass_loss_weight", "subclass_loss_weight"},
+        "training": {
+            "device",
+            "seed",
+            "epochs",
+            "patience",
+            "batch_size",
+            "learning_rate",
+            "weight_decay",
+            "superclass_loss_weight",
+            "subclass_loss_weight",
+        },
         "calibration": {"steps", "learning_rate", "weight_decay"},
         "labels": {"novel_superclass_index", "novel_subclass_index"},
-        "outputs": {"checkpoint", "history", "calibration", "predictions", "metrics", "closed_predictions", "closed_metrics", "metadata"},
+        "outputs": {
+            "checkpoint",
+            "history",
+            "calibration",
+            "predictions",
+            "metrics",
+            "closed_predictions",
+            "closed_metrics",
+            "metadata",
+        },
     }
     if set(document) not in (set(schema), set(schema) | {"augmentation"}):
         raise ValueError("Configuration sections must match configs/train_heads.toml.")
     for key, required in schema.items():
         optional = {"target_novel_prior"} if key == "calibration" else set()
         section = document[key]
-        if not isinstance(section, dict) or not required <= section.keys() or section.keys() - required - optional:
+        if (
+            not isinstance(section, dict)
+            or not required <= section.keys()
+            or section.keys() - required - optional
+        ):
             raise ValueError(f"Invalid keys in [{key}].")
     for key, value in document["paths"].items():
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"Path {key} must be a nonempty string.")
-    paths = {key: (path.parent / Path(value).expanduser()).resolve() for key, value in document["paths"].items()}
-    if any(paths["output_directory"] == value or paths["output_directory"] in value.parents for key, value in paths.items() if key != "output_directory"):
+    paths = {
+        key: (path.parent / Path(value).expanduser()).resolve() for key, value in document["paths"].items()
+    }
+    if any(
+        paths["output_directory"] == value or paths["output_directory"] in value.parents
+        for key, value in paths.items()
+        if key != "output_directory"
+    ):
         raise ValueError("Output directory must not contain input files.")
     outputs = document["outputs"]
-    if any(not isinstance(name, str) or not name or Path(name).name != name or name in {".", ".."} for name in outputs.values()):
+    if any(
+        not isinstance(name, str) or not name or Path(name).name != name or name in {".", ".."}
+        for name in outputs.values()
+    ):
         raise ValueError("Output names must be simple filenames.")
     if len(set(outputs.values())) != len(outputs):
         raise ValueError("Output filenames must be distinct.")
-    for section, key in [("training", "epochs"), ("training", "patience"), ("training", "batch_size"), ("calibration", "steps")]:
+    for section, key in [
+        ("training", "epochs"),
+        ("training", "patience"),
+        ("training", "batch_size"),
+        ("calibration", "steps"),
+    ]:
         value = document[section][key]
         if type(value) is not int or value < 1:
             raise ValueError(f"{section}.{key} must be a positive integer.")
@@ -80,12 +119,21 @@ def load_training_config(path: Path) -> TrainingConfig:
         raise ValueError("seed must be an integer between 0 and 2**63-1.")
     if document["training"]["device"] not in {"auto", "cpu", "cuda", "mps"}:
         raise ValueError("device must be auto, cpu, cuda, or mps.")
-    for section, keys in [("training", ["learning_rate", "weight_decay", "superclass_loss_weight", "subclass_loss_weight"]),
-                          ("calibration", ["learning_rate", "weight_decay"])]:
+    for section, keys in [
+        ("training", ["learning_rate", "weight_decay", "superclass_loss_weight", "subclass_loss_weight"]),
+        ("calibration", ["learning_rate", "weight_decay"]),
+    ]:
         for key in keys:
             value = document[section][key]
-            if type(value) not in (int, float) or not math.isfinite(value) or value < 0 or (key != "weight_decay" and value == 0):
-                raise ValueError(f"{section}.{key} must be finite and {'nonnegative' if key == 'weight_decay' else 'positive'}.")
+            if (
+                type(value) not in (int, float)
+                or not math.isfinite(value)
+                or value < 0
+                or (key != "weight_decay" and value == 0)
+            ):
+                raise ValueError(
+                    f"{section}.{key} must be finite and {'nonnegative' if key == 'weight_decay' else 'positive'}."
+                )
     if any(not isinstance(value, str) or not value.strip() for value in document["labels"].values()):
         raise ValueError("Novel label IDs must be nonempty strings.")
 
@@ -98,5 +146,11 @@ def load_training_config(path: Path) -> TrainingConfig:
     if "augmentation" in document:
         augmentation = parse_augmentation(document["augmentation"], path)
     return TrainingConfig(
-        paths, document["training"], calibration, document["labels"], outputs, augmentation, prior,
+        paths,
+        document["training"],
+        calibration,
+        document["labels"],
+        outputs,
+        augmentation,
+        prior,
     )

@@ -1,17 +1,16 @@
 """Known solutions and tiny fixtures verify training, calibration, and isolation."""
 
-from copy import deepcopy
 import csv
 import hashlib
 import importlib.util
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from copy import deepcopy
+from pathlib import Path
 
 from nndl.training import train_from_config, validate_partitions
 from nndl.training_config import load_training_config
-
 
 ML_AVAILABLE = all(importlib.util.find_spec(name) for name in ["torch", "numpy", "transformers"])
 
@@ -21,19 +20,29 @@ def make_groups():
     for partition in groups:
         for superclass, subclass in [("0", "10"), ("1", "20")]:
             path = f"{partition}_{subclass}.jpg"
-            groups[partition].append({
-                "path": path, "sha256": hashlib.sha256(path.encode()).hexdigest(),
-                "superclass_index": superclass, "subclass_index": subclass,
-                "target_superclass_index": superclass, "target_subclass_index": subclass,
-            })
+            groups[partition].append(
+                {
+                    "path": path,
+                    "sha256": hashlib.sha256(path.encode()).hexdigest(),
+                    "superclass_index": superclass,
+                    "subclass_index": subclass,
+                    "target_superclass_index": superclass,
+                    "target_subclass_index": subclass,
+                }
+            )
         if partition != "train":
             subclass = "30" if partition == "calibration" else "40"
             path = f"{partition}_unknown.jpg"
-            groups[partition].append({
-                "path": path, "sha256": hashlib.sha256(path.encode()).hexdigest(),
-                "superclass_index": "0", "subclass_index": subclass,
-                "target_superclass_index": "0", "target_subclass_index": "87",
-            })
+            groups[partition].append(
+                {
+                    "path": path,
+                    "sha256": hashlib.sha256(path.encode()).hexdigest(),
+                    "superclass_index": "0",
+                    "subclass_index": subclass,
+                    "target_superclass_index": "0",
+                    "target_subclass_index": "87",
+                }
+            )
     audit = [dict(row, width="64", height="64") for rows in groups.values() for row in rows]
     return groups, audit
 
@@ -71,7 +80,9 @@ class PartitionTests(unittest.TestCase):
             config.write_text(template.read_text().replace("epochs = 100", "epochs = 0"))
             with self.assertRaisesRegex(ValueError, "positive integer"):
                 load_training_config(config)
-            config.write_text(template.read_text().replace('history = "history.json"', 'history = "metrics.json"'))
+            config.write_text(
+                template.read_text().replace('history = "history.json"', 'history = "metrics.json"')
+            )
             with self.assertRaisesRegex(ValueError, "distinct"):
                 load_training_config(config)
 
@@ -96,7 +107,9 @@ class TrainingIntegrationTests(unittest.TestCase):
 
     def test_monotone_calibration_improves_separable_examples(self):
         import torch
+
         from nndl.novelty import calibrated_probabilities, fit_confidence_calibrator
+
         probabilities = torch.tensor([[0.99, 0.01], [0.95, 0.05], [0.51, 0.49], [0.55, 0.45]])
         is_novel = torch.tensor([False, False, True, True])
         calibration = fit_confidence_calibrator(probabilities, is_novel, 200, 0.05, 0.0001)
@@ -111,6 +124,7 @@ class TrainingIntegrationTests(unittest.TestCase):
     def test_complete_run_saves_reloadable_checkpoint_and_probability_reports(self):
         import numpy as np
         import torch
+
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             groups, audit = make_groups()
@@ -120,14 +134,34 @@ class TrainingIntegrationTests(unittest.TestCase):
             cache = base / "cache"
             cache.mkdir()
             paths = [row["path"] for row in audit]
-            matrix = np.asarray([[1, 0] if row["subclass_index"] == "10" else [0, 1] if row["subclass_index"] == "20" else [0.70710677, 0.70710677] for row in audit], dtype=np.float32)
+            matrix = np.asarray(
+                [
+                    [1, 0]
+                    if row["subclass_index"] == "10"
+                    else [0, 1]
+                    if row["subclass_index"] == "20"
+                    else [0.70710677, 0.70710677]
+                    for row in audit
+                ],
+                dtype=np.float32,
+            )
             np.savez_compressed(cache / "features.npz", features=matrix, paths=np.asarray(paths))
-            identity = {"normalize": True, "image_count": len(paths),
-                        "manifest_sha256": hashlib.sha256((base / "audit.csv").read_bytes()).hexdigest(),
-                        "selected_paths_sha256": hashlib.sha256(json.dumps(paths).encode()).hexdigest()}
-            (cache / "metadata.json").write_text(json.dumps({"identity": identity, "shape": list(matrix.shape),
-                "features_sha256": hashlib.sha256((cache / "features.npz").read_bytes()).hexdigest()}))
-            (base / "features.toml").write_text('''[paths]
+            identity = {
+                "normalize": True,
+                "image_count": len(paths),
+                "manifest_sha256": hashlib.sha256((base / "audit.csv").read_bytes()).hexdigest(),
+                "selected_paths_sha256": hashlib.sha256(json.dumps(paths).encode()).hexdigest(),
+            }
+            (cache / "metadata.json").write_text(
+                json.dumps(
+                    {
+                        "identity": identity,
+                        "shape": list(matrix.shape),
+                        "features_sha256": hashlib.sha256((cache / "features.npz").read_bytes()).hexdigest(),
+                    }
+                )
+            )
+            (base / "features.toml").write_text("""[paths]
 manifest = "audit.csv"
 image_root = "images"
 output_directory = "cache"
@@ -143,7 +177,7 @@ local_files_only = true
 [outputs]
 features = "features.npz"
 metadata = "metadata.json"
-''')
+""")
             template = Path(__file__).resolve().parents[1] / "configs/train_heads.toml"
             text = template.read_text()
             replacements = {
@@ -151,8 +185,10 @@ metadata = "metadata.json"
                 '"../data/splits/subclass_seed42/calibration.csv"': '"calibration.csv"',
                 '"../data/splits/subclass_seed42/evaluation.csv"': '"evaluation.csv"',
                 '"../artifacts/runs/clip_frozen_seed42"': '"run"',
-                'device = "auto"': 'device = "cpu"', 'epochs = 100': 'epochs = 20',
-                'learning_rate = 0.01': 'learning_rate = 0.1', 'steps = 500': 'steps = 50',
+                'device = "auto"': 'device = "cpu"',
+                "epochs = 100": "epochs = 20",
+                "learning_rate = 0.01": "learning_rate = 0.1",
+                "steps = 500": "steps = 50",
             }
             for old, new in replacements.items():
                 text = text.replace(old, new)

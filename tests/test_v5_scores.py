@@ -4,12 +4,14 @@ import importlib.util
 import unittest
 
 
-@unittest.skipUnless(importlib.util.find_spec("torch") and importlib.util.find_spec("numpy"), "needs ML dependencies")
+@unittest.skipUnless(
+    importlib.util.find_spec("torch") and importlib.util.find_spec("numpy"), "needs ML dependencies"
+)
 class V5ScoreTests(unittest.TestCase):
     def test_confidence_and_distance_share_a_familiar_rank_scale(self) -> None:
         import numpy as np
 
-        from nndl.v5_scores import NoveltyScores
+        from nndl.leaderboard.v5_scores import NoveltyScores
 
         calibration = NoveltyScores(np.array([0.001, 0.01, 0.1, 0.7]), np.array([-5.0, -2.0, 1.0, 4.0]))
         familiar = calibration.familiar_reference(np.array([True, True, True, False]))
@@ -19,7 +21,7 @@ class V5ScoreTests(unittest.TestCase):
     def test_cutoff_keeps_parent_rejections_and_includes_tied_novel_scores(self) -> None:
         import numpy as np
 
-        from nndl.v5_scores import matched_cutoff
+        from nndl.leaderboard.v5_scores import matched_cutoff
 
         scores = np.array([0.1, 0.8, 0.8, 0.7, 0.2])
         novel = np.array([True, True, True, True, False])

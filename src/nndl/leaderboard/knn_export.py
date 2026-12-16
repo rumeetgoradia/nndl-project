@@ -9,7 +9,7 @@ import torch
 
 from nndl.features import load_feature_config
 from nndl.final_model import load_config, make_heads, sha, verified_cache
-from nndl.knn import neighbor_scores, rejection_masks
+from nndl.leaderboard.knn import neighbor_scores, rejection_masks
 from nndl.runtime import select_device
 from nndl.superclass import fit_known_gate, model_outputs
 from nndl.tables import read_csv
@@ -37,7 +37,10 @@ def export(args: argparse.Namespace) -> None:
     for record in model["calibration"]["sources"]:
         proxy = load_training_config(train["sources"][record["name"]])
         groups = {}
-        for part, key in [("train", "training_manifest_sha256"), ("calibration", "calibration_manifest_sha256")]:
+        for part, key in [
+            ("train", "training_manifest_sha256"),
+            ("calibration", "calibration_manifest_sha256"),
+        ]:
             if sha(proxy.paths[part]) != record[key]:
                 raise ValueError(f"Unexpected proxy {part} partition.")
             groups[part] = read_csv(proxy.paths[part], REQUIRED)
@@ -47,7 +50,9 @@ def export(args: argparse.Namespace) -> None:
         scores.append(neighbor_scores(reference, calibration, [args.k], batch)[f"k={args.k}"])
     cutoff = fit_known_gate(torch.cat(scores), train["gate"]["known_acceptance"], 1.0, 1e-6)["threshold"]
 
-    rows, test, test_paths, test_cache = verified_cache(load_feature_config(predict["paths"]["features_config"]))
+    rows, test, test_paths, test_cache = verified_cache(
+        load_feature_config(predict["paths"]["features_config"])
+    )
     for key in ("model", "revision", "normalize", "checkpoint_sha256"):
         if test_cache["identity"].get(key) != model["encoder_identity"].get(key):
             raise ValueError("Incompatible test encoder.")
@@ -59,14 +64,18 @@ def export(args: argparse.Namespace) -> None:
     orders = model["label_order"]
     heads = make_heads(matrix.shape[1], orders, device)
     heads.load_state_dict(model["state_dict"])
-    parents = torch.tensor([orders["superclass"].index(model["subclass_parents"][label])
-                            for label in orders["subclass"]], device=device)
+    parents = torch.tensor(
+        [orders["superclass"].index(model["subclass_parents"][label]) for label in orders["subclass"]],
+        device=device,
+    )
     probs, _, fine = model_outputs("heads", heads, queries, parents, batch)
     masks = rejection_masks(distance, cutoff, fine, args.minimum)
     columns = []
     for level, mask in zip(("superclass", "subclass"), masks):
         labels = probs[level].argmax(1).tolist()
-        columns.append([novel[level] if reject else orders[level][i] for i, reject in zip(labels, mask.tolist())])
+        columns.append(
+            [novel[level] if reject else orders[level][i] for i, reject in zip(labels, mask.tolist())]
+        )
         print(f"{level} novel: {int(mask.sum())}/{len(rows)}")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x", newline="") as stream:

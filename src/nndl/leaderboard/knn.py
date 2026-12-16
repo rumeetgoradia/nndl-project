@@ -1,8 +1,8 @@
 """Compare confidence and kNN rejection with the same frozen classifiers."""
 
 import argparse
-from dataclasses import dataclass
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -51,18 +51,30 @@ def folds(config_path: Path, heads: list[Path]) -> dict[str, Fold]:
         split = load_split_config(path)
         files = {p: split.output_directory / split.output_names[p] for p in parts}
         run = config.paths["output_directory"] / name / "heads"
-        result[name] = Fold("superclass", files, run / config.outputs["checkpoint"],
-                            run / config.outputs["metadata"])
+        result[name] = Fold(
+            "superclass", files, run / config.outputs["checkpoint"], run / config.outputs["metadata"]
+        )
     for path in heads:
         source = load_training_config(path)
         run = source.paths["output_directory"]
-        result[path.stem] = Fold("subclass", {p: source.paths[p] for p in parts},
-                                 run / source.outputs["checkpoint"], run / source.outputs["metadata"])
+        result[path.stem] = Fold(
+            "subclass",
+            {p: source.paths[p] for p in parts},
+            run / source.outputs["checkpoint"],
+            run / source.outputs["metadata"],
+        )
     return result
 
 
-def compare(scores: dict[str, Tensor], targets: np.ndarray, predicted: np.ndarray,
-            novel_id: str, boundary: int, acceptance: float, level: str) -> dict:
+def compare(
+    scores: dict[str, Tensor],
+    targets: np.ndarray,
+    predicted: np.ndarray,
+    novel_id: str,
+    boundary: int,
+    acceptance: float,
+    level: str,
+) -> dict:
     novel = targets == novel_id
     correct = predicted == targets
     results = {}
@@ -72,10 +84,12 @@ def compare(scores: dict[str, Tensor], targets: np.ndarray, predicted: np.ndarra
             gate = fit_known_gate(calibration, acceptance, 1.0, 1e-6)
             rule = {"kind": "threshold", "threshold": gate["threshold"]}
         else:
-            _, rule, _ = select_cutoffs(calibration.cpu().numpy(), novel[:boundary],
-                                        correct[:boundary], acceptance)
-        stats = threshold_statistics(values[boundary:].cpu().numpy(), novel[boundary:],
-                                     correct[boundary:], rule)
+            _, rule, _ = select_cutoffs(
+                calibration.cpu().numpy(), novel[:boundary], correct[:boundary], acceptance
+            )
+        stats = threshold_statistics(
+            values[boundary:].cpu().numpy(), novel[boundary:], correct[boundary:], rule
+        )
         results[method] = {"rule": rule, **stats}
     return results
 
@@ -93,8 +107,9 @@ def run(args: argparse.Namespace) -> dict:
     settings = load_training_config(config.paths["heads_config"])
     novel = {level: settings.labels[f"novel_{level}_index"] for level in LEVELS}
     features = load_feature_config(config.paths["features_config"])
-    matrix, paths, cache = load_feature_cache(features.output_directory, features.features_name,
-                                              features.metadata_name)
+    matrix, paths, cache = load_feature_cache(
+        features.output_directory, features.features_name, features.metadata_name
+    )
     if sha256_file(features.manifest) != cache["identity"]["manifest_sha256"]:
         raise ValueError("Wrong feature manifest.")
     audit = read_csv(features.manifest, {"path", "sha256", "superclass_index", "subclass_index"})
@@ -120,15 +135,22 @@ def run(args: argparse.Namespace) -> dict:
         model = make_heads(matrix.shape[1], orders, device)
         model.load_state_dict(checkpoint["state_dict"])
         queries = feature_tensor(rows, matrix, index, device)
-        probs, coarse, fine = model_outputs("heads", model, queries, hierarchy_parents(train, orders, device), batch)
+        probs, coarse, fine = model_outputs(
+            "heads", model, queries, hierarchy_parents(train, orders, device), batch
+        )
         scores = {"confidence": coarse if fold.level == "superclass" else fine}
         scores.update(neighbor_scores(feature_tensor(train, matrix, index, device), queries, args.k, batch))
         predicted = np.array(orders[fold.level])[probs[fold.level].argmax(1).cpu().numpy()]
         targets = np.array([row[f"target_{fold.level}_index"] for row in rows])
-        results = compare(scores, targets, predicted, novel[fold.level], len(groups["calibration"]),
-                          acceptance, fold.level)
-        report["folds"][name] = {"level": fold.level, "checkpoint_sha256": sha256_file(fold.checkpoint),
-                                 "evaluation_images": len(groups["evaluation"]), "results": results}
+        results = compare(
+            scores, targets, predicted, novel[fold.level], len(groups["calibration"]), acceptance, fold.level
+        )
+        report["folds"][name] = {
+            "level": fold.level,
+            "checkpoint_sha256": sha256_file(fold.checkpoint),
+            "evaluation_images": len(groups["evaluation"]),
+            "results": results,
+        }
         if args.minimum is not None:
             joint = {}
             boundary = len(groups["calibration"])
@@ -142,19 +164,25 @@ def run(args: argparse.Namespace) -> dict:
                     actual = np.array([r[f"target_{level}_index"] for r in groups["evaluation"]])
                     correct = np.where(mask.cpu().numpy(), novel[level], labels) == actual
                     joint[method][level] = float(correct.mean())
-                print(f"{name} joint {method} superclass {joint[method]['superclass']:.2%} "
-                      f"subclass {joint[method]['subclass']:.2%}")
+                print(
+                    f"{name} joint {method} superclass {joint[method]['superclass']:.2%} "
+                    f"subclass {joint[method]['subclass']:.2%}"
+                )
             report["folds"][name]["joint"] = joint
         for method, stats in results.items():
-            print(f"{name} {method} known {stats['known_accuracy']:.2%} "
-                  f"novel {stats['novel_accuracy']:.2%} balanced {stats['balanced_accuracy']:.2%}")
+            print(
+                f"{name} {method} known {stats['known_accuracy']:.2%} "
+                f"novel {stats['novel_accuracy']:.2%} balanced {stats['balanced_accuracy']:.2%}"
+            )
     return report
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True, help="superclass experiment configuration")
-    parser.add_argument("--heads", nargs="*", type=Path, default=[], help="optional subclass training configs")
+    parser.add_argument(
+        "--heads", nargs="*", type=Path, default=[], help="optional subclass training configs"
+    )
     parser.add_argument("--k", nargs="+", type=int, default=[1, 5, 10, 20])
     parser.add_argument("--minimum", type=float, help="also compare gates with this fixed subclass cutoff")
     parser.add_argument("--output", type=Path, required=True)

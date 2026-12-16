@@ -1,11 +1,11 @@
 """Check training eligibility and integrity of shared augmentation views."""
 
 import csv
-from dataclasses import replace
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from dataclasses import replace
+from pathlib import Path
 
 from PIL import Image
 
@@ -41,22 +41,35 @@ class AugmentationTests(unittest.TestCase):
                     writer = csv.writer(file)
                     writer.writerow(["path", "sha256", "partition", "novelty"])
                     writer.writerows((source, hashes[source], "train", "seen") for source in sources)
-                (directory / "metadata.json").write_text(json.dumps({
-                    "manifest_sha256": sha256_file(audit),
-                    "output_sha256": {train.name: sha256_file(train)},
-                }))
+                (directory / "metadata.json").write_text(
+                    json.dumps(
+                        {
+                            "manifest_sha256": sha256_file(audit),
+                            "output_sha256": {train.name: sha256_file(train)},
+                        }
+                    )
+                )
                 return SplitConfig(
-                    audit, directory, SplitSettings(42, 1, 1, 0.1, 0.1, "87"),
-                    {"train": "train.csv", "calibration": "calibration.csv",
-                     "evaluation": "evaluation.csv", "metadata": "metadata.json"},
+                    audit,
+                    directory,
+                    SplitSettings(42, 1, 1, 0.1, 0.1, "87"),
+                    {
+                        "train": "train.csv",
+                        "calibration": "calibration.csv",
+                        "evaluation": "evaluation.csv",
+                        "metadata": "metadata.json",
+                    },
                 )
 
             split42 = ("0.png", "1.png")
             split43 = ("1.png", "2.png")
             output = root / "augmented"
             config = AugmentationConfig(
-                image_root, audit, output, {"split42": make_split("split42", split42),
-                                            "split43": make_split("split43", split43)}, 42,
+                image_root,
+                audit,
+                output,
+                {"split42": make_split("split42", split42), "split43": make_split("split43", split43)},
+                42,
             )
             summary = generate_augmentations(config)
             self.assertEqual(summary["generated_views"], 9)

@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
-from dataclasses import dataclass, replace
 import hashlib
-from importlib.metadata import version
 import json
-from pathlib import Path
 import re
 import tempfile
 import tomllib
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from importlib.metadata import version
+from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
@@ -24,7 +24,8 @@ from nndl.tables import read_csv
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
-    from torch import Tensor, device as Device
+    from torch import Tensor
+    from torch import device as Device
     from torch.fx import GraphModule
     from torch.nn import Module
     from torchvision.models.resnet import ResNet
@@ -67,13 +68,17 @@ class FeatureConfig:
         if type(self.normalize) is not bool or type(self.local_files_only) is not bool:
             raise ValueError("normalize and local_files_only must be booleans.")
         names = [self.features_name, self.metadata_name]
-        if any(not isinstance(name, str) or not name or Path(name).name != name or name in {".", ".."} for name in names):
+        if any(
+            not isinstance(name, str) or not name or Path(name).name != name or name in {".", ".."}
+            for name in names
+        ):
             raise ValueError("Output names must be simple filenames.")
         if self.features_name == self.metadata_name or not self.features_name.endswith(".npz"):
             raise ValueError("Feature output must end in .npz and differ from metadata output.")
-        if (any(not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", name)
-                for name in self.augmentation_indexes)
-                or len(set(self.augmentation_indexes)) != len(self.augmentation_indexes)):
+        if any(
+            not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", name)
+            for name in self.augmentation_indexes
+        ) or len(set(self.augmentation_indexes)) != len(self.augmentation_indexes):
             raise ValueError("Augmentation index names must be simple and distinct.")
         root, output = self.image_root.resolve(), self.output_directory.resolve()
         if output == root or root in output.parents:
@@ -108,9 +113,15 @@ def load_feature_config(path: Path) -> FeatureConfig:
             raise ValueError("Provide a nonempty list of augmentation index names.")
         indexes = tuple(names)
     config = FeatureConfig(
-        **{key: (path.parent / Path(value).expanduser()).resolve() for key, value in document["paths"].items()},
-        model_name=document["model"]["name"], revision=document["model"]["revision"],
-        **document["inference"], features_name=document["outputs"]["features"], metadata_name=document["outputs"]["metadata"],
+        **{
+            key: (path.parent / Path(value).expanduser()).resolve()
+            for key, value in document["paths"].items()
+        },
+        model_name=document["model"]["name"],
+        revision=document["model"]["revision"],
+        **document["inference"],
+        features_name=document["outputs"]["features"],
+        metadata_name=document["outputs"]["metadata"],
         augmentation_indexes=indexes,
     )
     config.validate()
@@ -123,7 +134,9 @@ def verified_rows(config: FeatureConfig, limit: int = 0) -> list[dict[str, str]]
     return verify_image_rows(rows, config.image_root, limit, "the audit")
 
 
-def augmentation_rows(config: FeatureConfig, audit_sha256: str) -> tuple[list[dict[str, str]], dict[str, object]]:
+def augmentation_rows(
+    config: FeatureConfig, audit_sha256: str
+) -> tuple[list[dict[str, str]], dict[str, object]]:
     metadata_path = config.image_root / "metadata.json"
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     if metadata["identity"]["audit_manifest_sha256"] != audit_sha256:
@@ -143,9 +156,11 @@ def augmentation_rows(config: FeatureConfig, audit_sha256: str) -> tuple[list[di
         if not rows or len({row["path"] for row in rows}) != len(rows):
             raise ValueError(f"Augmentation index must contain unique views: {index}")
         for row in rows:
-            if (source_hashes.get(row["source_path"]) != row["source_sha256"]
-                    or row["variant"] not in VARIANTS
-                    or row["path"] != view_path(row["source_path"], row["variant"])):
+            if (
+                source_hashes.get(row["source_path"]) != row["source_sha256"]
+                or row["variant"] not in VARIANTS
+                or row["path"] != view_path(row["source_path"], row["variant"])
+            ):
                 raise ValueError(f"Augmentation index has an invalid view: {row['path']}")
             # A view included in both training splits needs one vector.
             if rows_by_path.setdefault(row["path"], row) != row:
@@ -158,7 +173,10 @@ def augmentation_rows(config: FeatureConfig, audit_sha256: str) -> tuple[list[di
 
 
 def verify_image_rows(
-    rows: list[dict[str, str]], image_root: Path, limit: int, source: str,
+    rows: list[dict[str, str]],
+    image_root: Path,
+    limit: int,
+    source: str,
 ) -> list[dict[str, str]]:
     if type(limit) is not int or limit < 0:
         raise ValueError("limit must be a nonnegative integer; 0 means all images.")
@@ -251,7 +269,7 @@ def _encode_batches(
     with torch.inference_mode():
         for offset in range(0, len(rows), batch_size):
             images = []
-            for row in rows[offset:offset + batch_size]:
+            for row in rows[offset : offset + batch_size]:
                 with Image.open(image_root / row["path"]) as image:
                     images.append(image.convert("RGB"))
             features = encode(images).float()
@@ -279,11 +297,19 @@ def load_feature_cache(directory: Path, features_name="features.npz", metadata_n
         matrix, paths = stored["features"], stored["paths"].tolist()
     if matrix.dtype != np.float32 or matrix.shape != tuple(metadata["shape"]) or matrix.ndim != 2:
         raise ValueError("Feature cache shape/dtype mismatch.")
-    if (not paths or any(not isinstance(path, str) for path in paths)
-            or len(paths) != len(matrix) or len(set(paths)) != len(paths) or not np.isfinite(matrix).all()):
+    if (
+        not paths
+        or any(not isinstance(path, str) for path in paths)
+        or len(paths) != len(matrix)
+        or len(set(paths)) != len(paths)
+        or not np.isfinite(matrix).all()
+    ):
         raise ValueError("Feature cache has invalid paths or nonfinite values.")
-    if (metadata["identity"]["image_count"] != len(paths)
-            or metadata["identity"]["selected_paths_sha256"] != hashlib.sha256(json.dumps(paths).encode()).hexdigest()):
+    if (
+        metadata["identity"]["image_count"] != len(paths)
+        or metadata["identity"]["selected_paths_sha256"]
+        != hashlib.sha256(json.dumps(paths).encode()).hexdigest()
+    ):
         raise ValueError("Feature cache paths do not match its provenance.")
     if metadata["identity"]["normalize"] and not np.allclose(np.linalg.norm(matrix, axis=1), 1, atol=1e-5):
         raise ValueError("Normalized feature cache contains non-unit vectors.")
@@ -305,10 +331,13 @@ def extract_features(config: FeatureConfig, limit: int = 0) -> dict[str, object]
         rows = verified_rows(config, limit)
     paths = [row["path"] for row in rows]
     identity: dict[str, object] = {
-        "model": config.model_name, "revision": config.revision, "normalize": config.normalize,
+        "model": config.model_name,
+        "revision": config.revision,
+        "normalize": config.normalize,
         "manifest_sha256": audit_sha256,
         "selected_paths_sha256": hashlib.sha256(json.dumps(paths).encode()).hexdigest(),
-        "image_count": len(rows), "dtype": "float32",
+        "image_count": len(rows),
+        "dtype": "float32",
         "versions": {package: version(package) for package in ["torch", encoder_package, "numpy", "Pillow"]},
     }
     if is_resnet:
@@ -316,9 +345,13 @@ def extract_features(config: FeatureConfig, limit: int = 0) -> dict[str, object]
     if augmentation_identity is not None:
         identity["augmentation"] = augmentation_identity
     if config.output_directory.exists():
-        _, cached_paths, metadata = load_feature_cache(config.output_directory, config.features_name, config.metadata_name)
+        _, cached_paths, metadata = load_feature_cache(
+            config.output_directory, config.features_name, config.metadata_name
+        )
         if metadata["identity"] != identity or cached_paths != paths:
-            raise ValueError("Existing cache belongs to different inputs/settings; choose a new output directory.")
+            raise ValueError(
+                "Existing cache belongs to different inputs/settings; choose a new output directory."
+            )
         print(f"Reusing verified feature cache: {config.output_directory}", flush=True)
         return metadata
     device = select_device(config.device)
@@ -333,11 +366,17 @@ def extract_features(config: FeatureConfig, limit: int = 0) -> dict[str, object]
             batch = torch.stack([resnet_processor(image) for image in images]).to(device)
             return encoder(batch)["embedding"]
 
-        matrix = _encode_batches(rows, config.image_root, encoder, encode, device, config.batch_size, config.normalize)
+        matrix = _encode_batches(
+            rows, config.image_root, encoder, encode, device, config.batch_size, config.normalize
+        )
     elif config.model_name == "facebook/dinov2-base":
         from transformers import AutoImageProcessor, Dinov2Model
 
-        options = {"revision": config.revision, "cache_dir": str(config.model_cache), "local_files_only": config.local_files_only}
+        options = {
+            "revision": config.revision,
+            "cache_dir": str(config.model_cache),
+            "local_files_only": config.local_files_only,
+        }
         processor = AutoImageProcessor.from_pretrained(config.model_name, use_fast=False, **options)
         model = Dinov2Model.from_pretrained(config.model_name, use_safetensors=True, **options)
         preprocessing = processor.to_dict()
@@ -346,22 +385,43 @@ def extract_features(config: FeatureConfig, limit: int = 0) -> dict[str, object]
             pixels = processor(images=images, return_tensors="pt").pixel_values.to(device)
             return model(pixel_values=pixels).pooler_output
 
-        matrix = _encode_batches(rows, config.image_root, model, encode, device, config.batch_size, config.normalize)
+        matrix = _encode_batches(
+            rows, config.image_root, model, encode, device, config.batch_size, config.normalize
+        )
     else:
         from transformers import CLIPImageProcessor, CLIPVisionModelWithProjection
 
-        options = {"revision": config.revision, "cache_dir": str(config.model_cache), "local_files_only": config.local_files_only}
+        options = {
+            "revision": config.revision,
+            "cache_dir": str(config.model_cache),
+            "local_files_only": config.local_files_only,
+        }
         processor = CLIPImageProcessor.from_pretrained(config.model_name, **options)
-        model = CLIPVisionModelWithProjection.from_pretrained(config.model_name, use_safetensors=False, weights_only=True, **options)
+        model = CLIPVisionModelWithProjection.from_pretrained(
+            config.model_name, use_safetensors=False, weights_only=True, **options
+        )
         preprocessing = processor.to_dict()
-        matrix = encode_batches(rows, config.image_root, model, processor, device, config.batch_size, config.normalize)
-    metadata: dict[str, object] = {"identity": identity, "shape": list(matrix.shape), "device": str(device),
-                                  "batch_size": config.batch_size, "processor": preprocessing}
+        matrix = encode_batches(
+            rows, config.image_root, model, processor, device, config.batch_size, config.normalize
+        )
+    metadata: dict[str, object] = {
+        "identity": identity,
+        "shape": list(matrix.shape),
+        "device": str(device),
+        "batch_size": config.batch_size,
+        "processor": preprocessing,
+    }
     config.output_directory.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=config.output_directory.parent, prefix=".feature-extraction-") as temporary:
+    with tempfile.TemporaryDirectory(
+        dir=config.output_directory.parent, prefix=".feature-extraction-"
+    ) as temporary:
         staging = Path(temporary)
-        np.savez_compressed(staging / config.features_name, features=matrix, paths=np.asarray(paths, dtype=str))
-        metadata["features_sha256"] = hashlib.sha256((staging / config.features_name).read_bytes()).hexdigest()
+        np.savez_compressed(
+            staging / config.features_name, features=matrix, paths=np.asarray(paths, dtype=str)
+        )
+        metadata["features_sha256"] = hashlib.sha256(
+            (staging / config.features_name).read_bytes()
+        ).hexdigest()
         (staging / config.metadata_name).write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
         if config.output_directory.exists():
             raise ValueError("Output appeared during extraction; refusing to replace it.")
@@ -373,8 +433,12 @@ def extract_features(config: FeatureConfig, limit: int = 0) -> dict[str, object]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--limit", type=int, default=0, help="Smoke-test image limit; default 0 extracts all images")
-    parser.add_argument("--output-directory", type=Path, help="Override output directory, relative to the working directory")
+    parser.add_argument(
+        "--limit", type=int, default=0, help="Smoke-test image limit; default 0 extracts all images"
+    )
+    parser.add_argument(
+        "--output-directory", type=Path, help="Override output directory, relative to the working directory"
+    )
     args = parser.parse_args()
     try:
         config = load_feature_config(args.config)

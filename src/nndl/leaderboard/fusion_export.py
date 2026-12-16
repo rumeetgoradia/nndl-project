@@ -13,7 +13,7 @@ from nndl.augmentation import sha256_file
 from nndl.config import load_config as load_data_config
 from nndl.features import load_feature_config
 from nndl.final_model import all_class_orders, fit_all_heads, load_config
-from nndl.fusion import combine, load_embeddings
+from nndl.leaderboard.fusion import combine, load_embeddings
 from nndl.runtime import select_device
 from nndl.tables import read_csv, read_mapping
 from nndl.training import LEVELS
@@ -21,7 +21,9 @@ from nndl.training import LEVELS
 COLUMNS = ("image", "superclass_index", "subclass_index")
 
 
-def paired_features(clip_config: Path, dino_config: Path, device: torch.device) -> tuple[Tensor, list[dict], dict]:
+def paired_features(
+    clip_config: Path, dino_config: Path, device: torch.device
+) -> tuple[Tensor, list[dict], dict]:
     """Join only when both encoders used the same images in the same order."""
     clip, paths, left = load_embeddings(clip_config)
     dino, other, right = load_embeddings(dino_config)
@@ -34,8 +36,14 @@ def paired_features(clip_config: Path, dino_config: Path, device: torch.device) 
     return features, rows, {"clip": left, "dino": right}
 
 
-def routed_labels(logits: Tensor, parents: list[str], children: list[str], mapping: dict[str, str],
-                  novel: dict[str, str], minimum: float) -> list[str]:
+def routed_labels(
+    logits: Tensor,
+    parents: list[str],
+    children: list[str],
+    mapping: dict[str, str],
+    novel: dict[str, str],
+    minimum: float,
+) -> list[str]:
     """Restrict each prediction to the family selected by the previous submission."""
     if len(parents) != len(logits) or not 0 < minimum < 1:
         raise ValueError("Invalid parent count or confidence threshold.")

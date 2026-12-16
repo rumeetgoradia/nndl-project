@@ -1,12 +1,12 @@
 """Numerical checks with hand-computed answers and malformed prediction cases."""
 
-from copy import deepcopy
 import csv
 import json
 import math
-from pathlib import Path
 import tempfile
 import unittest
+from copy import deepcopy
+from pathlib import Path
 
 from nndl.evaluation import evaluate_predictions, run_evaluation
 
@@ -23,23 +23,45 @@ class EvaluationTests(unittest.TestCase):
             {"path": "c.jpg", "target_superclass_index": "3", "target_subclass_index": "87"},
         ]
         self.payload = {
-            "superclass_labels": ["0", "1", "3"], "subclass_labels": ["10", "20", "87"],
+            "superclass_labels": ["0", "1", "3"],
+            "subclass_labels": ["10", "20", "87"],
             "predictions": [
-                {"path": "a.jpg", "superclass_probabilities": [0.8, 0.1, 0.1], "subclass_probabilities": [0.6, 0.2, 0.2]},
-                {"path": "b.jpg", "superclass_probabilities": [0.7, 0.2, 0.1], "subclass_probabilities": [0.1, 0.1, 0.8]},
-                {"path": "c.jpg", "superclass_probabilities": [0.1, 0.8, 0.1], "subclass_probabilities": [0.1, 0.8, 0.1]},
+                {
+                    "path": "a.jpg",
+                    "superclass_probabilities": [0.8, 0.1, 0.1],
+                    "subclass_probabilities": [0.6, 0.2, 0.2],
+                },
+                {
+                    "path": "b.jpg",
+                    "superclass_probabilities": [0.7, 0.2, 0.1],
+                    "subclass_probabilities": [0.1, 0.1, 0.8],
+                },
+                {
+                    "path": "c.jpg",
+                    "superclass_probabilities": [0.1, 0.8, 0.1],
+                    "subclass_probabilities": [0.1, 0.8, 0.1],
+                },
             ],
         }
 
     def evaluate(self, payload=None, targets=None):
-        return evaluate_predictions(self.targets if targets is None else targets, self.training,
-                                    self.payload if payload is None else payload, "3", "87")
+        return evaluate_predictions(
+            self.targets if targets is None else targets,
+            self.training,
+            self.payload if payload is None else payload,
+            "3",
+            "87",
+        )
 
     def test_hand_computed_accuracy_and_cross_entropy(self):
         report = self.evaluate()
         self.assertAlmostEqual(report["superclass"]["overall"]["accuracy"], 2 / 3)
-        self.assertAlmostEqual(report["superclass"]["overall"]["cross_entropy"], -sum(map(math.log, [0.8, 0.7, 0.1])) / 3)
-        self.assertAlmostEqual(report["subclass"]["overall"]["cross_entropy"], -sum(map(math.log, [0.6, 0.8, 0.1])) / 3)
+        self.assertAlmostEqual(
+            report["superclass"]["overall"]["cross_entropy"], -sum(map(math.log, [0.8, 0.7, 0.1])) / 3
+        )
+        self.assertAlmostEqual(
+            report["subclass"]["overall"]["cross_entropy"], -sum(map(math.log, [0.6, 0.8, 0.1])) / 3
+        )
         self.assertEqual(report["superclass"]["seen"]["accuracy"], 1)
         self.assertEqual(report["superclass"]["novel"]["accuracy"], 0)
         self.assertEqual(report["subclass"]["novel"]["accuracy"], 0.5)
@@ -110,7 +132,7 @@ class EvaluationTests(unittest.TestCase):
                     writer.writerows(rows)
             (base / "predictions.json").write_text(json.dumps(self.payload))
             config = base / "evaluation.toml"
-            config.write_text('''[paths]
+            config.write_text("""[paths]
 training = "train.csv"
 targets = "targets.csv"
 predictions = "predictions.json"
@@ -119,7 +141,7 @@ report = "results/metrics.json"
 novel_superclass_index = "3"
 novel_subclass_index = "87"
 epsilon = 1e-12
-''')
+""")
             report = run_evaluation(config)
             self.assertEqual(report, json.loads((base / "results/metrics.json").read_text()))
             self.assertEqual(set(report["input_sha256"]), {"targets", "training", "predictions"})
