@@ -42,8 +42,8 @@ uv run --locked --extra ml python -m unittest discover -s tests
   training, calibration and CSV export.
 - [Run the comparison experiments](docs/experiments.md) covers ResNet-18,
   prototypes, rejection rules, fine-tuning and augmentation.
-- [Read the report source](report/main.tex) or run `make -C report pdf`
-  with Make and pdfLaTeX to build `output/pdf/report.pdf` from tracked tables.
+- [Read the final report (PDF)](report/report.pdf) or view the [LaTeX source](report/main.tex).
+  Run `make -C report pdf` with Make and pdfLaTeX to build `output/pdf/report.pdf`.
 
 The shared training and evaluation code lives in [src/nndl](src/nndl).
 [Leaderboard experiments](src/nndl/leaderboard) reuse those components.
