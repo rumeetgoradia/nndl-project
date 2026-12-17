@@ -1,0 +1,31 @@
+\definecolor{splittrain}{HTML}{2563DC}
+\definecolor{splitcal}{HTML}{098477}
+\definecolor{spliteval}{HTML}{6846AA}
+\begin{tikzpicture}[x=0.01\linewidth,y=1cm,font=\footnotesize\sffamily,
+  labeltext/.style={anchor=west,inner sep=0pt,text=black!85},
+  count/.style={text=white,font=\footnotesize\sffamily\bfseries,inner sep=0pt}]
+  % Both rows use the same colors, but count different things.
+  \foreach \pos/\colorname/\role in {29/splittrain/Training,51/splitcal/Calibration,77/spliteval/Evaluation}{
+    \fill[\colorname,rounded corners=1pt] (\pos,0.07) rectangle ++(2,0.24);
+    \node[labeltext] at (\pos+3.3,0.19) {\role};
+  }
+  \node[labeltext] at (0,-0.35) {Subclasses per group};
+  \node[labeltext] at (0,-0.99) {Images per familiar};
+  \node[labeltext] at (0,-1.33) {subclass (approx.)};
+  \foreach \row/\first/\second/\train/\cal/\eval in {
+    -0.35/19/5/19/5/5,
+    -1.16/80/10/80\%/10\%/10\%}{
+    \pgfmathsetmacro{\total}{\first+2*\second}
+    \pgfmathsetmacro{\boundary}{29+71*\first/\total}
+    \pgfmathsetmacro{\last}{29+71*(\first+\second)/\total}
+    \begin{scope}[shift={(0,\row)}]
+      \clip[rounded corners=3pt] (29,-0.30) rectangle (100,0.30);
+      \fill[splittrain] (29,-0.30) rectangle (\boundary,0.30);
+      \fill[splitcal] (\boundary,-0.30) rectangle (\last,0.30);
+      \fill[spliteval] (\last,-0.30) rectangle (100,0.30);
+      \node[count] at ({(29+\boundary)/2},0) {\train};
+      \node[count] at ({(\boundary+\last)/2},0) {\cal};
+      \node[count] at ({(\last+100)/2},0) {\eval};
+    \end{scope}
+  }
+\end{tikzpicture}

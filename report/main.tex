@@ -20,86 +20,93 @@
 
 \begin{abstract}
 A classifier can identify a dog correctly and still mistake an unfamiliar breed
-for one it has seen. We tested how well pretrained image encoders handle both
-decisions. On two local splits, fine-tuning the last block of CLIP or ResNet-18
-improved familiar subclass accuracy but missed more unfamiliar subclasses when
-we selected checkpoints by familiar-label loss. On the course test set, replacing
-CLIP confidence with nearest-neighbor distance for superclass rejection raised
-detection of unfamiliar animal groups from 60.22\% to 92.25\%. For subclasses,
-we combined CLIP and DINOv2 features. Adding a comparison with training images
-of the predicted subclass raised familiar accuracy from 78.97\% to 89.48\%,
-while novel detection fell from 94.79\% to 92.54\%.
-
+for one it has seen. We wanted to know whether fine-tuning a pretrained model
+would help it recognize unfamiliar animals as well as familiar ones. On two
+local splits, we selected checkpoints using validation loss on familiar labels.
+Fine-tuning helped both CLIP and ResNet-18 classify familiar breeds and species,
+but both missed more novel subclasses.
+We also tested whether comparing an image with similar training images could
+help us decide when to predict \emph{novel}. On the course test set, using
+nearest-neighbor distance in place of CLIP confidence raised novel superclass
+detection from 60.22\% to 92.25\%. For subclasses, we combined CLIP and DINOv2
+features. Adding distance to our confidence rule raised familiar accuracy from
+78.97\% to 89.48\%, while novel detection fell from 94.79\% to 92.54\%.
 \end{abstract}
 
 \section{Introduction and related work}
-The task is to predict an animal's superclass (bird, dog, or reptile) and subclass
-(breed or species), allowing a novel label at either level. An unfamiliar dog breed
-should receive \emph{dog, novel}; an unfamiliar animal group should receive
-\emph{novel, novel}. This distinction matters because a model can recognize a dog
-and still give it the wrong breed label. Allowing a novel label lets the model
-keep the part of its prediction it can support. We asked whether adapting a
-pretrained encoder improves familiar accuracy at the expense of novel detection.
-We also asked whether comparing an image with training examples of its predicted
-subclass could recover correct predictions rejected by confidence alone.
+For each image, we had to predict the animal's superclass (bird, dog or reptile)
+and subclass (breed or species). If the model encounters a breed it has never
+seen, we still want it to recognize the dog without assigning it the wrong
+breed. In that case, the correct prediction is \emph{dog, novel}. If the animal
+belongs to an unfamiliar group, both labels should be \emph{novel}.
 
-CLIP learns representations from image--text pairs \citep{radford2021}; we use its
-image encoder with trained heads, rather than a zero-shot prompt classifier.
-ResNet-18 provides a convolutional, ImageNet-pretrained comparison
-\citep{he2016}. Architecture and pretraining therefore change together.
-Large-scale pretraining does not itself guarantee open-set behavior:
-\citet{miller2024} show that a fixed set of text prompts can lead to confident
-misclassification of unfamiliar objects. Our learned-label setting differs from
-their open-vocabulary setting, but shares the need to detect absent categories.
+We started with two questions. Would fine-tuning help the model recognize new
+breeds and species as unfamiliar, or would it mainly help with the ones it had
+seen during training? How much could we rely on the model's confidence to
+decide whether to accept a prediction?
 
-Maximum softmax probability motivates our confidence score
-\citep{hendrycks2017}. Its logistic novelty mapping is our implementation choice.
-\citet{lang2024} distinguish coarse from fine-grained open-set recognition and
-show that hierarchical representations can help the former without comparable
-benefits for the latter. This motivates separate superclass and subclass tests.
-\citet{hase2019} organize prototypes within a taxonomy to recognize unfamiliar
-classes at a broader level. Our prototype baseline uses one mean per class.
-Our final rule combines the confidence score with a comparison to individual
-training images. We measure distance within the predicted subclass and account
-for how much examples in that subclass usually vary. We test whether adding
-this subclass-specific information helps while keeping the classifier fixed.
+CLIP learns from image--text pairs \citep{radford2021}. We used its ViT-B/32
+image encoder and trained our own classifiers. We compared it with ResNet-18,
+a convolutional neural network pretrained on ImageNet \citep{he2016}. Since both
+the architecture and pretraining differ, we cannot tell how much each contributed
+to the differences we observed.
+
+\citet{miller2024} showed that a model given a fixed set of text prompts can
+confidently misclassify unfamiliar objects. Our classifiers faced a similar
+problem whenever the correct label was missing from the training set.
+\citet{lang2024} found that using a class hierarchy can help models detect
+unfamiliar broad categories, with less benefit for fine-grained categories.
+We therefore evaluated superclass and subclass performance separately.
+
+Following \citet{hendrycks2017}, we used the highest softmax probability as
+a measure of confidence. We also explored how similar an image was to the
+training examples. \citet{hase2019} used prototypes arranged in a hierarchy
+to recognize unfamiliar classes at a broader level. Our prototype baseline
+represented each class by its average feature vector. For our final model, we
+asked whether individual examples of the predicted subclass could help us
+keep correct predictions that a confidence threshold would discard.
 
 \section{Data and evaluation}
-The audited training download contains 6,288 RGB images at $64\times64$ pixels:
-1,850 bird, 2,084 dog, and 2,354 reptile images. Each superclass has 29 subclasses,
-87 in total. No exact byte duplicates occur within or between downloaded train
-and test images; visually similar or recompressed copies are not excluded.
+The training set contained 6,288 RGB images of $64\times64$ pixels, including
+1,850 birds, 2,084 dogs and 2,354 reptiles. Each superclass had 29 subclasses,
+for a total of 87. We compared file hashes and found no identical files within
+or across the training and test sets. Visually similar images or copies saved
+with different compression could still pass this check.
 
-\paragraph{Subclass holdouts.}
-Within each superclass, five entire subclasses supply calibration unknowns and
-five different subclasses supply evaluation unknowns. The remaining 19 are known;
-10\% of their images go to each held-out partition, with rounding safeguards.
-Split 42 has 3,225 training, 1,634 calibration, and 1,429 evaluation images;
-evaluation contains 384 familiar and 1,045 novel examples. Split 43 has 3,382
-training and 1,453 images in each held-out partition, each with 406 familiar and
-1,047 novel examples. Images/hashes never cross partitions, and calibration and
-evaluation unknown subclasses are disjoint. The two class splits overlap; the
-training initialization/shuffle seed remains 42, so this is not a multi-seed
-uncertainty estimate.
+\paragraph{How we held out subclasses.}
+Since we had no course test labels, we held out different subclasses to choose
+our thresholds and to test them on unfamiliar animals (Figure~\ref{fig:subclass-split}).
 
-\paragraph{Superclass holdouts.}
-Three folds reserve all bird, dog, or reptile images for evaluation. The other two
-superclasses use the subclass-holdout protocol. There are no novel-superclass
-calibration positives while retaining two familiar superclasses; coarse rejection
-is set using familiar validation images only. ``Novel'' means absent from
-\emph{task-specific} training, not necessarily from pretraining.
+\begin{figure}[ht]
+\centering
+\input{figures/subclass-split.tex}
+\caption{We held out five entire subclasses for calibration and five others for
+evaluation. Only the 19 familiar subclasses contributed images to all three sets.}
+\label{fig:subclass-split}
+\end{figure}
 
-\paragraph{Metrics and selection.}
-We evaluate accuracy and categorical cross-entropy (CE, natural logarithms) at
-both levels, with familiar/novel and novelty-case breakdowns. Target probabilities
-are floored at $10^{-12}$; otherwise zero novel probability incurs infinite CE.
-Tables report percentages. ``Mean'' averages familiar classification accuracy and
-novel rejection equally; it is neither overall image accuracy nor per-class macro
-accuracy. This distinguishes useful rejection from exploiting novel-heavy splits.
-For the local studies we report the most probable label unless a cutoff
-overrides it. We use calibration data to fit the cutoffs and select checkpoints.
-We used earlier results to design later experiments, so the comparisons are
-exploratory.
+We used seeds 42 and 43 to split the data and kept the training seed at 42.
+Split 42 had 3,225 training images, 1,634 for calibration and 1,429 for evaluation
+(384 familiar, 1,045 novel). Split 43 had 3,382 training images and 1,453 each
+for calibration and evaluation (406 familiar, 1,047 novel in each).
+
+\paragraph{How we held out superclasses.}
+We held out birds, dogs and reptiles in turn and split the other two groups
+as above. With no fourth group available, we set the superclass threshold
+using only familiar groups. A class was novel if we excluded it from training
+for that experiment, even if the pretrained model had seen it before.
+
+\paragraph{What we measured.}
+On split 42, a model that labeled every image novel would score 73.13\% overall
+while getting every familiar image wrong. We therefore reported familiar
+accuracy and novel detection separately. We use \emph{Mean} for the average of
+these two percentages, giving each group equal weight. Overall accuracy gives
+each image equal weight.
+
+At both levels, we measured cross-entropy (CE), which penalizes confident
+mistakes more heavily. We used natural logarithms and a minimum probability of
+$10^{-12}$ to avoid taking the logarithm of zero. We chose checkpoints and
+thresholds on the calibration set. Earlier results guided later experiments.
 
 \section{Methods}
 Figure~\ref{fig:model-overview} shows what we trained in the local experiments
@@ -107,148 +114,191 @@ and how the final leaderboard models made their predictions.
 \begin{figure}[tbp]
 \centering
 \input{figures/model-overview.tex}
-\caption{Training and prediction paths. Local runs used one encoder at a time.
-Some runs trained with flipped, cropped, or color-adjusted images. The V4 and
-V5 encoders stayed frozen while we trained the linear heads. The two versions
-share superclass decisions and differ in how they reject a predicted subclass.}
+\caption{What we trained and how we made predictions. In (a), we tested one
+encoder at a time. In (b), CLIP alone determines the superclass. Both encoders
+supply features to the subclass head. V4 and V5 differ only in how they decide
+whether to accept the predicted subclass.}
 \label{fig:model-overview}
 \end{figure}
 
 \subsection{Frozen encoders and partial fine-tuning}
-We use pinned CLIP ViT-B/32 and ImageNet ResNet-18 (\texttt{IMAGENET1K\_V1}), with
-their checkpoint preprocessing. Both produce 512-dimensional unit-normalized
-features $z(x)$; ResNet features are taken before its ImageNet classifier.
-Independent superclass/subclass heads yield known-label probabilities:
+We started with CLIP ViT-B/32 and ResNet-18 (\texttt{IMAGENET1K\_V1}) and used
+the image preprocessing supplied with each model. For ResNet-18, we took the
+features just before the original ImageNet classifier. Each encoder produced
+a 512-dimensional feature vector $z(x)$, which we normalized to unit length.
+For the baseline, we froze the encoder and trained two linear classification
+heads. One predicted the superclass ($s$) and the other the subclass ($f$).
 \begin{equation}
  p_\ell(x)=\operatorname{softmax}(W_\ell z(x)+b_\ell),\qquad \ell\in\{s,f\}.
 \end{equation}
-For an image with labels $y_s,y_f$, training minimizes the sum of the two losses:
+For an image with labels $y_s,y_f$, we added the two cross-entropy losses.
 \begin{equation}
  \mathcal L(x)=-\log p_s(y_s\mid x)-\log p_f(y_f\mid x).
 \end{equation}
-Frozen heads use AdamW, learning rate $.01$, weight decay $.001$, batch size 128,
-100-epoch limit, and patience 15. Known-label validation loss selects checkpoints:
-all calibration examples contribute superclass CE, but only familiar subclasses
-contribute fine CE. The encoders use identical splits, head settings, and seed.
+We trained the heads with AdamW and kept the checkpoint with the lowest
+validation loss on familiar labels. Every calibration image had a familiar
+superclass, but only images with familiar subclasses contributed to the
+subclass loss. Both encoders used the same splits, settings and seed
+(Appendix~\ref{app:settings}).
 
-Fine-tuning starts from these heads and updates only the final CLIP transformer
-block (7,087,872 encoder parameters) or ResNet residual block (4,720,640), plus
-both heads. Other encoder weights remain fixed, including CLIP's external norms
-and projection; ResNet BatchNorm running statistics also remain fixed. AdamW uses
-encoder/head rates $10^{-5}/10^{-3}$, weight decay $.001$, batch size 32, ten epochs,
-and patience three. A conservative recipe reduces both rates tenfold. Selection
-uses either known-label loss or mean familiar/novel validation accuracy after
-fitting each candidate's novelty mapping. Balanced-score ties prefer lower known
-loss; exact ties keep the earlier epoch. Epoch zero is eligible. We cache the outputs of the frozen layers to avoid recomputing them each epoch.
+We then fine-tuned both trained heads and the last transformer block of CLIP
+or the last residual block of ResNet-18. We froze the earlier layers and reused
+their outputs each epoch.
+
+We compared two ways to choose a checkpoint. The first minimized validation
+loss on familiar labels. The second maximized the mean of familiar accuracy
+and novel detection after calibrating each checkpoint. We included the frozen
+baseline as epoch zero so we could keep it if fine-tuning did not help.
 
 \subsection{Prototypes and rejection}
-Training-image features define a normalized mean for each class $k$:
+We also tried classifying images without training a head. For each class $k$,
+we averaged its training feature vectors and normalized the result to get
+a prototype.
 \begin{equation}
  \mu_k=\frac{\sum_{i:y_i=k}z(x_i)}{\|\sum_{i:y_i=k}z(x_i)\|_2}.
 \end{equation}
-Cosine similarity selects a superclass, then subclasses belonging to that parent.
-Probability temperatures minimize known-label validation CE over
-$\{.01,.02,.05,.1,.2,.5,1\}$. Heads score novelty by $r=1-\max_k p_f(k\mid x)$;
-prototypes use one minus maximum allowed subclass similarity. A monotone mapping
-assigns novel probability $q$ and rescales known probabilities:
+We used cosine similarity to find the closest superclass prototype, then the
+closest subclass prototype within that superclass.
+
+\paragraph{When to predict a novel subclass.}
+The heads could only choose among familiar classes, even for an unfamiliar
+image. To decide when to reject that choice, we used a novelty score
+$r=1-\max_k p_f(k\mid x)$. For prototypes, we used one minus the highest
+subclass similarity within the predicted superclass. We fitted a logistic
+function to the calibration data so that a higher score gave a higher
+probability $q$ of a novel subclass.
 \begin{equation}
  q(x)=\sigma\!\left(a+b\frac{r(x)-m}{v}\right),\qquad b>0.
 \end{equation}
-The novel class receives $q$ and familiar labels share the remaining mass:
+We assigned $q$ to the novel label and divided the remaining probability
+among familiar labels in proportion to their original probabilities.
 \begin{equation}
  P(\mathrm{novel}\mid x)=q(x),\qquad P(k\mid x)=(1-q(x))p_f(k\mid x).
 \end{equation}
-Here $m,v$ are calibration score mean and standard deviation, with a numerical
-floor. We fit $a,b$ by binary cross-entropy for 500 Adam steps at rate $.05$ with
-$.0001$ slope regularization. The empirical map reflects calibration prevalence;
-a weighted version instead assumes a 50\% novel prior. This assumption is not an
-estimate of hidden-test prevalence. Separate direct cutoffs either retain 95\%
-of familiar validation images or maximize equal-weight familiar correctness and
-novel rejection. Explicit cutoff labels determine accuracy; their probability
-vectors still determine CE.
+Here $m$ and $v$ are the mean and standard deviation of the calibration scores.
 
-\paragraph{Coarse gate.}
-For each held-out group we score novelty as one minus the highest superclass probability or cosine similarity.
-A cutoff retains at least 95\% of familiar calibration images; retention does not
-imply correct classification. Rejection forces both labels to novel. Otherwise,
-fine predictions are restricted to children of the selected parent. A sigmoid
-with width set by validation-score spread supplies heuristic coarse novel mass
-$q_s$; conditional fine novel mass $q_f$ gives total $q_s+(1-q_s)q_f$. Coarse gate
-labels and probability argmax can differ. Without novel coarse calibration
-positives, these probabilities are not validated unknown-class posteriors.
+Most calibration images were novel, so they had more influence when we gave
+each image equal weight. We also tried \emph{equal-prior calibration}. When
+fitting the logistic function, we gave all familiar images together 50\% of
+the total weight and all novel images together the other 50\%.
+We did not know the proportion of novel images in the course test set.
 
-\subsection{Training augmentation}
-Both encoders use identical saved horizontal flips, crops removing 1--3 pixels
-per edge and resized back, and brightness/contrast variants (factors
-$.90/1.10$ and $.92/1.08$, respectively). Each training image contributes
-one view per epoch, with a 50\% chance of the original and equal chances for each variant.
-A separate seeded sampler preserves baseline shuffle order. Only the relevant
-split's training sources are eligible; calibration/evaluation images are unchanged.
-Frozen heads use cached view features and matched original-only controls. CLIP
-final-block runs retain the original balanced-selection settings and starting
-heads, recomputing only sampled variants through the frozen prefix each epoch.
-This avoids storing all variants' large activations.
+For the results in Table~\ref{tab:subclass}, we compared the probability of
+\emph{novel} with the probability of each familiar subclass and chose the
+highest. In separate experiments, we predicted \emph{novel} if the novelty
+score exceeded a threshold. Otherwise, we kept the top familiar prediction.
+We tried two thresholds. One accepted at least 95\% of familiar calibration
+images. The other maximized the mean of familiar accuracy and novel detection.
+We used the threshold decisions for accuracy and calibrated probabilities for CE.
+
+\paragraph{Detecting novel superclasses.}
+When we held out a whole superclass, we used one minus the highest superclass
+probability for heads or one minus the highest cosine similarity for prototypes.
+We set the threshold to accept at least 95\% of familiar calibration images.
+An accepted image could still be misclassified. If we rejected the superclass,
+we labeled both levels novel. Otherwise, we only considered subclasses within
+the predicted superclass.
+
+We also estimated the probability of each label for CE. Without unfamiliar
+superclasses for calibration, these estimates are approximate. Appendix~\ref{app:settings}
+explains how we calculated them.
+
+\subsection{Data augmentation}
+Would seeing more variations of the same animals help the model generalize?
+We gave both encoders the same horizontal flips, crops and brightness and
+contrast adjustments. Each epoch, we used the original image half the time.
+Otherwise, we chose one of its variations with equal probability.
+
+We kept the training order the same and only augmented training images.
+For both frozen encoders, we saved the features in advance and compared
+training with and without augmentation. We also fine-tuned CLIP with
+augmentation using the same starting heads and selecting by mean accuracy.
 
 \subsection{From local experiments to leaderboard submissions}
-We trained the final classifiers on all 6,288 images. To set rejection thresholds,
-we first trained smaller models on 57 familiar subclasses per split and scored
-their calibration images. We transferred the thresholds to the 87-class models.
+We chose thresholds using models trained on 57 familiar subclasses per split.
+We then trained the final classifiers on all 6,288 images across 87 subclasses
+and applied those thresholds to the course test images.
 
 \paragraph{Superclass decisions (V1 and V3).}
-V1 trained both CLIP heads for 97 epochs, the average selected on splits 42 and
-43. We pooled 3,087 calibration predictions from those splits and set a cutoff
-on $1-\max p_s$ to retain 95\% of familiar superclass examples. V3 kept the
-classifier and replaced this score with the cosine distance to the 20th nearest
-CLIP training image, using the same retention target. Among $k=1,5,10,20$,
-$k=20$ gave the highest mean balanced accuracy across the three superclass
-holdouts (96.73\% versus 96.25\% for confidence). V3 also required 92\%
-confidence within the chosen superclass to accept a subclass.
+For V1, we trained both CLIP heads for 97 epochs, the average selected on
+splits 42 and 43. We pooled 3,087 calibration predictions from those splits
+and set a threshold on $1-\max p_s$ to accept 95\% of familiar superclass
+images. For V3, we kept the classifier and tested whether similarity to training
+images could better identify unfamiliar groups. We measured the cosine distance
+to the $k$th nearest training image using CLIP features and kept the same
+95\% acceptance target. Of $k=1,5,10,20$, the 20th neighbor gave the highest
+mean score across the three superclass holdouts (96.73\% versus 96.25\% for
+confidence). V3 also required 92\% confidence within the predicted superclass
+to accept a subclass.
 
 \paragraph{Subclass decisions (V4 and V5).}
-We kept V3's superclass predictions. We concatenated unit vectors from CLIP
-(512 dimensions) and self-supervised DINOv2 ViT-B/14 (768 dimensions)
-\citep{oquab2023}, then divided by $\sqrt{2}$. We trained a linear subclass
-classifier for 96 epochs with the frozen-head optimizer. V4 accepted a prediction
-if its softmax probability among the selected parent's subclasses reached
-99.27\%. We averaged the epochs and confidence cutoffs selected on splits 42
-and 43, choosing cutoffs by balanced subclass accuracy.
+We kept V3's superclass predictions. For V4, we joined the normalized features
+from CLIP (512 dimensions) and DINOv2 ViT-B/14 (768 dimensions)
+\citep{oquab2023}. We divided the resulting 1,280-dimensional vector by
+$\sqrt{2}$ to give it unit length. We froze both encoders and trained a linear
+subclass head for 96 epochs using the same AdamW settings as the baseline.
+V4 accepted the top subclass within the predicted superclass if its softmax
+probability reached 99.27\%. We chose the threshold that maximized mean
+subclass accuracy on each calibration set, then averaged the selected thresholds
+and training lengths across splits 42 and 43.
 
-V5 compared each image with its five nearest training images in the predicted
-subclass. We computed the same mean cosine distance for each training image,
-excluding itself. Subtracting the subclass median and dividing by its interquartile
-range gave a distance $d$ relative to the usual variation within that subclass.
-We converted $d$ and low confidence $r=1-\max p_f$ to percentile ranks using
-familiar calibration images that passed the superclass cutoff. With $F$ denoting
-the corresponding empirical distribution function, we rejected when
+For V5, we wanted to know whether an image looked unusual \emph{for the
+subclass the model predicted}. We expected some breeds or species to vary
+more in appearance than others. The same distance could therefore be typical
+for one subclass and unusually large for another.
+
+We calculated the average cosine distance to the five nearest training images
+in the predicted subclass. To find the typical range for that subclass, we did
+the same for each of its training images, excluding the image itself. We
+subtracted the median training distance from the image's distance and divided
+by the interquartile range to get $d$.
+
+To combine distance and low confidence ($r=1-\max p_f$), we compared each score
+with those of familiar calibration images that passed the superclass threshold.
+For example, $F_d(d)=0.90$ means 90\% of those images had a distance score at
+or below $d$. We calculated $F_r(r)$ the same way. V5 gave both scores equal
+weight and labeled the subclass novel when
 \[
   \tfrac12 F_d(d)+\tfrac12 F_r(r)>0.833965
 \]
-On splits 45 and 46 combined, this cutoff matched the number of novel examples
-caught by the two locally fitted confidence rules (1,966 of 2,148). Matching
-that count let us compare how many familiar images each rule retained.
+We chose this threshold to match the number of novel images that confidence
+alone detected on the combined calibration sets of splits 45 and 46
+(1,966 of 2,148). We could then compare how many correct familiar predictions
+each rule kept at the same level of novel detection during calibration.
 
 \section{Results and analysis}
-\subsection{Rejection and encoder choice}
-Table~\ref{tab:subclass} contrasts empirical and balanced-prior CLIP mappings.
-Empirical prototypes obtain 75.37\% overall fine accuracy on split 42, but only
-8.59\% familiar accuracy; always predicting novel already achieves 73.13\% overall.
-On split 43, empirical heads reject every image. Reweighting restores familiar
-accuracy and improves mean accuracy for both methods on both splits, while
-\emph{worsening CE}. A useful operating point is not necessarily a better
-probability distribution.
+\subsection{Why did familiar accuracy drop to zero?}
+On split 43, the CLIP heads scored 0\% on familiar subclasses and 100\% on
+novel detection (Table~\ref{tab:subclass}). The original calibration labeled
+every image novel. We saw a similar problem with prototypes on split 42.
+Overall accuracy was 75.37\%, barely above the 73.13\% we could get by always
+predicting novel. Familiar accuracy was only 8.59\%.
+
 \begin{table}[ht]
-\caption{CLIP subclass evaluation. Known: familiar subclass accuracy; Novel:
-unfamiliar rejection; Mean: their equal-weight average. CE is subclass CE.}
+\caption{CLIP subclass results. Known measures familiar accuracy and Novel
+measures novel detection, both in percent. Mean gives them equal weight.
+Empirical uses the original calibration and balanced uses equal-prior
+calibration. Lower cross-entropy (CE) is better.}
 \label{tab:subclass}\input{generated/subclass.tex}
 \end{table}
 
-Balanced prototypes beat heads by mean accuracy on split 42 and lose on split 43.
-Class means avoid head optimization and expose direct similarity scores, but
-discard within-class variation; a wrong parent also excludes the correct subclass.
-Validation favored a direct cutoff for heads on split 42 and balanced-prior prototypes on split 43.
+Giving both groups equal weight raised familiar accuracy for the CLIP heads
+on split 43 to 82.02\%. Novel detection fell to 76.79\%, but the mean rose
+from 50.00\% to 79.41\%. Equal-prior calibration improved the mean for both
+methods on both splits. CE increased in all four cases. These measures weigh errors
+differently. Mean gives each group equal weight, while CE counts every image
+and penalizes confident mistakes more heavily.
+
+With equal-prior calibration, prototypes scored higher than the heads by
+mean accuracy on split 42 and lower on split 43. They let us skip training a
+classifier. Their weakness is that one average vector can hide differences
+between images in the same subclass. A wrong superclass decision also rules
+out the correct subclass. On the calibration sets, the best choices were a
+direct threshold for the heads on split 42 and equal-prior prototypes on split 43.
+
 \begin{table}[ht]
-\caption{Frozen encoder comparison with equal-prior calibration; definitions
-match Table~\ref{tab:subclass}. Architecture and pretraining vary together.}
+\caption{Frozen CLIP and ResNet-18 with trained heads and equal-prior
+calibration. The columns follow Table~\ref{tab:subclass}.}
 \label{tab:encoders}
 \begin{center}\small
 \begin{tabular}{llrrrr}\toprule
@@ -259,78 +309,102 @@ Split & Encoder & Known & Novel & Mean & CE \\\midrule
 43 & ResNet-18 & 78.08 & 70.30 & 74.19 & 0.5756 \\\bottomrule
 \end{tabular}\end{center}
 \end{table}
-Table~\ref{tab:encoders} shows no consistent fine-grained encoder winner. ResNet
-heads correctly classify 386/406 familiar split-43 examples before rejection,
-but empirical calibration then rejects every image. Balanced mapping recovers
-317 correct familiar predictions while rejecting 70.30\% of unfamiliar examples.
-Of 84 familiar images rejected under this map, 69 had the correct raw top class;
-only five familiar images were accepted under a wrong class. Of 311 unfamiliar
-images accepted, 310 were assigned a subclass under the correct superclass.
-These errors distinguish rejection mistakes from ordinary classification errors
-and show why fine novelty cannot be inferred from coarse correctness.
+Neither encoder consistently had the higher mean (Table~\ref{tab:encoders}).
+On split 43, ResNet-18 correctly classified 386 of 406 familiar images
+(95.07\%) before rejection. The original calibration then rejected every
+image, bringing familiar accuracy down to 0\%.
 
-\subsection{Fine-tuning favors familiar classes}
+Equal-prior calibration kept 317 correct familiar predictions. Of the 84
+familiar images it rejected, 69 had been classified correctly. Only five
+familiar images were accepted with the wrong label. Most of the remaining
+familiar errors came from rejecting correct predictions. We also found that
+310 of the 311 novel images the model accepted had the right superclass.
+The model usually recognized the animal group even when it failed to recognize
+that the breed or species was unfamiliar.
+
+\subsection{Did fine-tuning help with unfamiliar subclasses?}
 \begin{table}[ht]
-\caption{CLIP final-block adaptation. Epoch zero retains the frozen starting
-model; all recipes use equal-prior novelty calibration.}
+\caption{Fine-tuning the last transformer block of CLIP with equal-prior
+calibration. We selected checkpoints by loss on familiar labels or by mean
+accuracy. Smaller steps used lower learning rates and mean accuracy.
+Epoch zero means the frozen baseline had the best validation score.}
 \label{tab:finetuning}\input{generated/finetuning.tex}
 \end{table}
-Known-loss selection raises familiar CLIP accuracy from 80.73\% to 85.68\% and
-82.02\% to 88.42\%, but lowers novel detection from 62.11\% to 53.11\% and 76.79\%
-to 61.89\% (Table~\ref{tab:finetuning}). CE worsens on both splits. ResNet shows the
-same direction: familiar accuracy reaches 84.64\%/84.24\%, while novel detection
-falls to 60.86\%/61.22\%. Known-label checkpoint loss therefore rewards a different
-objective from recognizing and rejecting unfamiliar classes together.
+Choosing the checkpoint with the lowest loss on familiar labels improved
+familiar accuracy for both encoders on both splits. For example, on split 43
+CLIP improved from 82.02\% to 88.42\%, but novel detection fell from 76.79\%
+to 61.89\% (Table~\ref{tab:finetuning}). CLIP's CE increased on both splits.
+ResNet-18 reached 84.64\% and 84.24\% familiar accuracy on splits 42 and 43,
+while novel detection fell to 60.86\% and 61.22\%, respectively.
 
-At the original rates, balanced validation selection retains frozen CLIP on both
-splits and frozen ResNet on split 43. ResNet split 42 selects epoch two: familiar
-accuracy rises to 83.07\%, novel detection falls to 61.82\%, and mean falls from
-72.73\% to 72.45\%, though CE improves from .6167 to .6108. Smaller steps do not
-resolve the trade-off consistently: CLIP retains epoch zero on split 42 and
-reaches 79.22\% mean on split 43 versus 79.41\% frozen; ResNet reaches 73.51\%
-on split 42 versus 72.73\% frozen, but 74.08\% versus 74.19\% on split 43.
+This made us question how we were choosing the best epoch. The subclass loss
+only measured how well the model classified familiar images. A model could
+lower that loss while assigning more unfamiliar images to familiar classes.
+We therefore tried selecting checkpoints by the mean of familiar accuracy
+and novel detection.
 
+At the original learning rates, the frozen model had the best validation
+score for CLIP on both splits and for ResNet-18 on split 43. For ResNet-18
+on split 42, we selected epoch two. Familiar accuracy rose to 83.07\%, but
+novel detection fell to 61.82\%. The mean dropped from 72.73\% to 72.45\%,
+even as CE improved from 0.6167 to 0.6108.
 
-\subsection{Augmentation yields modest, mixed changes}
+We wondered whether fine-tuning was changing the pretrained features too
+quickly. We reduced both learning rates tenfold. ResNet-18's mean rose from 72.73\%
+to 73.51\% on split 42 but fell from 74.19\% to 74.08\% on split 43. CLIP failed to
+improve on its frozen baseline on either split.
+
+\subsection{Did data augmentation improve generalization?}
 \begin{table}[ht]
-\caption{Frozen CLIP augmentation with matched controls and equal-prior
-calibration. Epoch is the selected head-training epoch.}
+\caption{Training classification heads on frozen CLIP features with and
+without data augmentation. Both runs used equal-prior calibration.
+Epoch shows which checkpoint we selected.}
 \label{tab:augmentation}\input{generated/augmentation.tex}
 \end{table}
-For CLIP, augmentation changes mean accuracy by +0.31 and $-0.56$ percentage points
-on splits 42 and 43, respectively; CE improves slightly on both
-(Table~\ref{tab:augmentation}). Both augmented final-block runs retain epoch zero.
-ResNet's frozen-head
-mean rises by about .2 points on each split: familiar/novel accuracy changes from
-78.39\%/67.08\% to 79.95\%/65.93\% on split 42 and from 78.08\%/70.30\% to
-78.33\%/70.49\% on split 43; CE also decreases slightly. Fixed mild augmentation
-can alter probability quality without reliably improving novel detection. These
-small differences lack an uncertainty estimate.
+With augmentation, frozen CLIP's mean rose by 0.31 percentage points on
+split 42 and fell by 0.56 points on split 43 (Table~\ref{tab:augmentation}).
+Both CLIP fine-tuning runs with augmentation selected epoch zero.
+For frozen ResNet-18, the mean rose by about 0.2 points on each split.
+On split 42, familiar accuracy rose from 78.39\% to 79.95\%, while novel
+detection fell from 67.08\% to 65.93\%. On split 43, familiar accuracy rose
+from 78.08\% to 78.33\% and novel detection from 70.30\% to 70.49\%.
+CE improved slightly for both frozen encoders on both splits.
 
-\subsection{Coarse novelty exposes a larger encoder difference}
+One possible explanation is that a flipped or cropped image still shows the
+same breed or species. Seeing more variations may help the model recognize a
+familiar animal under different conditions without helping it tell when a
+breed is new. With two splits and one training seed, we cannot tell how
+consistently these small changes would hold up.
+
+\subsection{Comparing CLIP and ResNet-18 on novel superclasses}
 \begin{table}[ht]
-\caption{Frozen CLIP whole-superclass evaluation. Known: accuracy within familiar
-superclasses; Novel: held-out superclass rejection. Accuracy uses explicit
-hierarchical gate labels; CE uses the heuristic coarse probability map.}
+\caption{Frozen CLIP results when we held out each superclass in turn.
+Known measures accuracy on the two familiar groups. Novel measures detection
+of the held-out group. We used threshold decisions for accuracy and
+estimated probabilities for CE.}
 \label{tab:superclass}\input{generated/superclass.tex}
 \end{table}
-Across folds, CLIP heads average 94.53\% familiar superclass accuracy and 97.96\%
-novel detection; prototypes average 90.54\%/97.23\% (Table~\ref{tab:superclass}).
-ResNet heads average 95.20\%/59.22\%, and prototypes 93.36\%/72.84\%. These are
-unweighted averages of overlapping folds. The largest difference is reptiles:
-ResNet heads reject only 302/2,354 (12.83\%) and assign 1,981 to bird; CLIP detects
-95.92\% under the same protocol. Familiar coarse accuracy alone misses this failure.
+Averaged across the three holdouts, ResNet-18's trained heads were slightly
+more accurate on familiar superclasses than CLIP's (95.20\% versus 94.53\%).
+Looking only at those numbers would have hidden a much larger difference.
+CLIP detected 97.96\% of novel superclass images on average, compared with
+59.22\% for ResNet-18. For prototypes, CLIP averaged 90.54\% familiar accuracy
+and 97.23\% novel detection, compared with 93.36\% and 72.84\% for ResNet-18
+(Table~\ref{tab:superclass}).
 
-Strong coarse detection also need not imply fine recognition. In the bird-held-out
-fold, CLIP prototypes recognize only 25.37\% of familiar subclasses while rejecting
-99.12\% of novel subclasses within familiar superclasses. Novel-superclass images
-dominate these evaluations, making overall fine accuracy an especially poor
-summary of familiar subclass performance.
+The largest gap appeared when we held out reptiles. ResNet-18's trained heads
+identified only 302 of 2,354 reptile images (12.83\%) as novel and classified
+1,981 as birds. CLIP detected 95.92\% under the same conditions.
+
+When we held out birds, CLIP prototypes detected 99.12\% of novel subclass
+images among dogs and reptiles but correctly classified only 25.37\% of
+familiar subclass images. Overall accuracy can hide this weakness because
+the evaluation set contains so many unfamiliar birds.
 
 \subsection{What changed on the course test set?}
 \begin{table}[ht]
-\caption{Leaderboard accuracy (\%) on 11,180 images. Known and Novel refer to
-the true label at each level. All uses the test set's observed class mix.}
+\caption{Leaderboard accuracy (\%) on 11,180 images. Known and Novel group
+images by their true label at each level. All reports accuracy across all images.}
 \label{tab:leaderboard}
 \centering\small
 \begin{tabular}{lrrrrrr}
@@ -347,66 +421,76 @@ V5: V4 + subclass distance & 98.44 & 92.25 & 96.69 & 89.48 & 92.54 & 91.89\\
 \end{tabular}
 \end{table}
 
-The course competition brief reports 32.91\% novel superclass and 0.24\% novel
-subclass detection for CLIP/B-32. We could not confirm its test revision.
-Table~\ref{tab:leaderboard} compares our own submissions on 11,180 images.
-We submitted predicted labels and report the resulting test accuracies here.
+The course brief reports 32.91\% novel superclass and 0.24\% novel subclass
+detection for CLIP/B-32. We could not verify that it used the same test
+set as our submissions in Table~\ref{tab:leaderboard}.
 
-V1 missed almost four in ten unfamiliar animal groups despite detecting 97.96\%
-on average in our local folds. Hiding one of three groups leaves only two
-familiar choices, and the hidden group may differ from the unfamiliar animals
-on the test set. V3 improved novel superclass detection by 32.03 points.
-Both the parent decision and subclass cutoff changed, so the subclass gain
-cannot be attributed to neighbors alone.
-
-On splits 42 and 43, adding DINOv2 at V3's 92\% cutoff lowered average
-subclass accuracy from 75.92\% to 70.21\%. Fitting a cutoff per split raised
-it to 81.21\%.
+\paragraph{Why we tried nearest neighbors.}
+CLIP detected 97.96\% of images from novel superclasses locally, but V1
+detected only 60.22\% on the course test set. Our local experiments left
+just two familiar groups and one unfamiliar group. The test set could contain
+a wider variety of unfamiliar animals. Switching to nearest-neighbor distance
+in V3 raised novel superclass detection to 92.25\%. We also changed the subclass
+threshold, so we cannot attribute the subclass gain to neighbors alone.
 
 \paragraph{Why we changed subclass rejection.}
-At V4's 99.27\% confidence cutoff, 143 of 158 familiar errors on splits 42 and 43
-were correct subclass predictions that the rule rejected. On split 42, lowering
-the confidence requirement from 99.27\% to 92\% raised familiar accuracy from
-79.43\% to 94.79\% and dropped novel detection from 79.14\% to 57.70\%.
-That weakness motivated V5. We gave confidence and distance equal weight so an
-image that looks like training examples of its predicted subclass has another
-reason to be accepted.
+At V3's 92\% threshold, adding DINOv2 features lowered overall subclass
+accuracy from 75.92\% to 70.21\% on average across splits 42 and 43.
+Choosing a threshold for each split raised it to 81.21\%.
 
-On split 47, we kept the same classifier and superclass gate and set both rules
-to catch 983 novel examples during calibration. The strength of V5 on evaluation
-was that it kept 37 correct familiar predictions that confidence alone had
-rejected and lost one it had accepted, for a net gain of 36. Its weakness was
-that it detected 37 fewer novel examples.
+We looked at the 158 familiar images V4 got wrong across these two splits.
+In 143 cases, the classifier had picked the correct subclass, but its
+confidence fell below the 99.27\% threshold. Could we simply
+lower the threshold? On split 42, lowering it to 92\% raised familiar accuracy
+from 79.43\% to 94.79\%, but novel detection dropped from 79.14\% to 57.70\%.
 
-On splits 45 and 46, weighting confidence at 25\% narrowly beat equal weights
-(85.95\% versus 85.56\% balanced accuracy). On split 47, equal weights caught
-26 more novel images at the cost of four familiar predictions. We chose equal
-weights for V5. Its overall gain of 0.47 points masks a 10.51-point increase
-in familiar accuracy and a 2.25-point drop in novel detection.
-Figure~\ref{fig:v5-heldout-tradeoff} in Appendix~\ref{app:subclass-results}
-compares confidence alone with the V5 rule on the local holdouts.
+The weakness of using confidence alone was that we also accepted many more
+unfamiliar images. We wanted to see whether similarity to training images
+could help us decide which of the less confident predictions to keep.
+
+\paragraph{Why we chose equal weights.}
+On splits 45 and 46, giving confidence 25\% of the weight and distance 75\%
+gave a slightly higher mean than a 50/50 split (85.95\% versus 85.56\%).
+On split 47, the 50/50 rule caught 26 more novel images than the 25/75 rule
+at the cost of four correct familiar predictions. We chose equal weights for V5.
+
+\paragraph{Which predictions did V5 recover?}
+We compared the 50/50 rule with confidence alone, keeping the classifier and
+superclass decisions fixed. On split 47, both rules detected 983 novel images
+during calibration. On evaluation, V5 recovered 37 correct familiar predictions
+that confidence alone had rejected and lost one it had accepted. The strength of V5 was that we could keep 36 more correct familiar predictions
+without retraining the classifier. The cost was 37 fewer novel detections on this split. Familiar accuracy improved on all three splits, while the
+effect on novel detection varied (Figure~\ref{fig:v5-heldout-tradeoff} in
+Appendix~\ref{app:subclass-results}).
+
+On the leaderboard, overall subclass accuracy rose by 0.47 percentage points
+from V4 to V5. Familiar accuracy rose by 10.51 points, while novel detection
+fell by 2.25 points.
 
 \section{Limitations and conclusion}
 \paragraph{Limitations and extensions.}
-We expect V5 to struggle when a novel breed closely resembles a familiar one.
-The classifier can be confident in the familiar breed, and the image can also
-be close to training examples of that breed. In that case both scores favor
-accepting the wrong label. We could test this explanation by holding out visually
-similar breeds and checking whether the model accepts them more often than
-visually distinct breeds held out under the same protocol.
+Both V5 scores can be misleading for the same image. If a novel dog breed
+looks like a familiar one, the classifier may confidently predict the familiar
+breed and its nearest training images may support that mistake. We could test
+whether V5 accepts such breeds more often than visually distinct ones.
 
-Our splits overlap and use one training seed. We used split 47 to choose the
-final weights. A follow-up could tune the rule on development splits, then use
-separate held-out subclasses for the final evaluation and repeat training with
-several seeds.
+Some images and subclasses appear in multiple splits. We also used split 47
+to choose the final weights, so it cannot serve as an independent test.
+We would reserve separate subclasses for a final evaluation and repeat
+training with different seeds to see how consistent our results are.
 
 \paragraph{Conclusion.}
-On both local splits, choosing fine-tuned checkpoints by familiar-label loss
-improved familiar subclass accuracy and reduced novel detection for both
-encoders. On the course test set, V4 and V5 made the same superclass decisions.
-We would choose V4 when catching novel subclasses matters most. V5 kept more
-correct familiar predictions and had a higher mean of familiar accuracy and
-novel detection (91.01\% versus 86.88\%).
+Fine-tuning helped CLIP and ResNet-18 classify familiar animals when we
+chose checkpoints by loss on familiar labels. Both models then missed more
+unfamiliar subclasses. Data augmentation also had little consistent effect
+on novel detection.
+
+How we decided to accept a prediction made a substantial difference.
+For superclasses, nearest-neighbor distance raised novel detection from
+60.22\% to 92.25\% on the course test set. For subclasses, we would choose
+V4 when missing an unfamiliar breed or species is the costliest error.
+V5 kept more correct familiar predictions and achieved a higher mean when we
+gave familiar accuracy and novel detection equal weight (91.01\% versus 86.88\%).
 
 \paragraph{Contributions and code.}
 Rumeet Goradia built the evaluation pipeline and ran the CLIP, nearest-neighbor
@@ -447,16 +531,51 @@ M.~Oquab et~al. DINOv2: Learning Robust Visual Features without Supervision.
 
 \clearpage
 \appendix
-\section{Additional subclass results}
+\section{Comparing V4 and V5 on local evaluation splits}
 \label{app:subclass-results}
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=\linewidth]{figures/v5-heldout-tradeoff.pdf}
-\caption{Subclass accuracy on local evaluation splits 45--47. Both rules use
-the same classifier and superclass decisions. We fit the two rejection cutoffs
-on each split's calibration data to catch approximately the same number of
-novel examples.}
+\caption{Familiar subclass accuracy and novel detection on splits 45--47.
+We used the same classifier and superclass predictions for both rules.
+On each split, we set the thresholds to detect approximately the same number
+of novel images during calibration. The plot shows the results on separate
+evaluation images.}
 \label{fig:v5-heldout-tradeoff}
 \end{figure}
+
+\section{Training and calibration details}
+\label{app:settings}
+\paragraph{Training.}
+We used AdamW with weight decay $0.001$ for both encoders. With the encoder
+frozen, we trained the heads for up to 100 epochs with a learning rate of
+$0.01$ and batch size 128. We stopped after 15 epochs without improvement.
+For fine-tuning, we used learning rates of $10^{-5}$ for the encoder and $10^{-3}$
+for the heads, batch size 32 and up to ten epochs, stopping after three without
+improvement. The lower-rate runs used $10^{-6}$ and $10^{-4}$, respectively.
+When mean accuracy tied, we preferred lower validation loss, then the earlier epoch.
+
+CLIP's last block had 7,087,872 trainable parameters and ResNet-18's had
+4,720,640, excluding the heads. CLIP's other normalization layers and projection
+stayed frozen. We kept ResNet's BatchNorm running statistics fixed.
+
+\paragraph{Augmentation.}
+We cropped 1--3 pixels per edge and resized the images to their original size.
+We used brightness factors of $0.90$ or $1.10$ and contrast factors of $0.92$ or
+$1.08$. During CLIP fine-tuning, we ran only the sampled variations through
+the frozen layers each epoch to avoid storing all intermediate features.
+
+\paragraph{Probabilities.}
+For prototypes, we tried temperatures of $0.01,0.02,0.05,0.1,0.2,0.5$ and $1$
+and chose the one with the lowest validation CE on familiar labels. In Equation~(4), we
+bounded $v$ away from zero and fitted $a,b$ by minimizing binary cross-entropy
+for 500 Adam steps with learning rate $0.05$ and slope regularization $0.0001$.
+
+For superclass holdouts, we estimated the probability of a novel superclass
+$q_s$ with a sigmoid centered on the threshold. Its width depended on the
+spread of calibration scores. An image has a novel subclass if its superclass
+is novel or if the subclass is unfamiliar within a familiar group. With $q_f$
+the probability of a novel subclass given a familiar superclass, the total is
+$q_s+(1-q_s)q_f$. The most probable label can differ from the threshold decision.
 
 \end{document}
