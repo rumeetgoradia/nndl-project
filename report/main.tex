@@ -7,6 +7,7 @@
 \usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
 \usepackage{amsmath,amssymb,booktabs,hyperref}
+\usepackage{graphicx,tikz}
 \hypersetup{colorlinks=true,urlcolor=blue,citecolor=blue,linkcolor=blue,
  pdftitle={Transfer Learning for Hierarchical Animal Classification and Novelty Detection},
  pdfauthor={Rumeet Goradia and Emma Tong}}
@@ -35,10 +36,12 @@ while novel detection fell from 94.79\% to 92.54\%.
 The task is to predict an animal's superclass (bird, dog, or reptile) and subclass
 (breed or species), allowing a novel label at either level. An unfamiliar dog breed
 should receive \emph{dog, novel}; an unfamiliar animal group should receive
-\emph{novel, novel}. We asked whether adapting a pretrained encoder helps it
-recognize familiar animals at the expense of detecting unfamiliar ones. We
-also tested whether measuring similarity to training images could recover
-correct predictions that a confidence threshold would discard.
+\emph{novel, novel}. This distinction matters because a model can recognize a dog
+and still give it the wrong breed label. Allowing a novel label lets the model
+keep the part of its prediction it can support. We asked whether adapting a
+pretrained encoder improves familiar accuracy at the expense of novel detection.
+We also asked whether comparing an image with training examples of its predicted
+subclass could recover correct predictions rejected by confidence alone.
 
 CLIP learns representations from image--text pairs \citep{radford2021}; we use its
 image encoder with trained heads, rather than a zero-shot prompt classifier.
@@ -55,9 +58,11 @@ Maximum softmax probability motivates our confidence score
 show that hierarchical representations can help the former without comparable
 benefits for the latter. This motivates separate superclass and subclass tests.
 \citet{hase2019} organize prototypes within a taxonomy to recognize unfamiliar
-classes at a broader level. We use one mean per class. This lets us compare a
-single representative image feature with the local neighborhoods used in our
-final model.
+classes at a broader level. Our prototype baseline uses one mean per class.
+Our final rule combines the confidence score with a comparison to individual
+training images. We measure distance within the predicted subclass and account
+for how much examples in that subclass usually vary. We test whether adding
+this subclass-specific information helps while keeping the classifier fixed.
 
 \section{Data and evaluation}
 The audited training download contains 6,288 RGB images at $64\times64$ pixels:
@@ -97,6 +102,18 @@ We used earlier results to design later experiments, so the comparisons are
 exploratory.
 
 \section{Methods}
+Figure~\ref{fig:model-overview} shows what we trained in the local experiments
+and how the final leaderboard models made their predictions.
+\begin{figure}[tbp]
+\centering
+\input{figures/model-overview.tex}
+\caption{Training and prediction paths. Local runs used one encoder at a time.
+Some runs trained with flipped, cropped, or color-adjusted images. The V4 and
+V5 encoders stayed frozen while we trained the linear heads. The two versions
+share superclass decisions and differ in how they reject a predicted subclass.}
+\label{fig:model-overview}
+\end{figure}
+
 \subsection{Frozen encoders and partial fine-tuning}
 We use pinned CLIP ViT-B/32 and ImageNet ResNet-18 (\texttt{IMAGENET1K\_V1}), with
 their checkpoint preprocessing. Both produce 512-dimensional unit-normalized
@@ -333,7 +350,7 @@ V5: V4 + subclass distance & 98.44 & 92.25 & 96.69 & 89.48 & 92.54 & 91.89\\
 The course competition brief reports 32.91\% novel superclass and 0.24\% novel
 subclass detection for CLIP/B-32. We could not confirm its test revision.
 Table~\ref{tab:leaderboard} compares our own submissions on 11,180 images.
-The leaderboard scores labels only, so test CE is unavailable.
+We submitted predicted labels and report the resulting test accuracies here.
 
 V1 missed almost four in ten unfamiliar animal groups despite detecting 97.96\%
 on average in our local folds. Hiding one of three groups leaves only two
@@ -344,20 +361,52 @@ cannot be attributed to neighbors alone.
 
 On splits 42 and 43, adding DINOv2 at V3's 92\% cutoff lowered average
 subclass accuracy from 75.92\% to 70.21\%. Fitting a cutoff per split raised
-it to 81.21\%. At the common 99.27\% cutoff, the classifier chose the right
-subclass but rejected it in 143 of 158 familiar errors.
+it to 81.21\%.
+
+\paragraph{Why we changed subclass rejection.}
+At V4's 99.27\% confidence cutoff, 143 of 158 familiar errors on splits 42 and 43
+were correct subclass predictions that the rule rejected. On split 42, lowering
+the confidence requirement from 99.27\% to 92\% raised familiar accuracy from
+79.43\% to 94.79\% and dropped novel detection from 79.14\% to 57.70\%.
+That weakness motivated V5. We gave confidence and distance equal weight so an
+image that looks like training examples of its predicted subclass has another
+reason to be accepted.
+
+On split 47, we kept the same classifier and superclass gate and set both rules
+to catch 983 novel examples during calibration. The strength of V5 on evaluation
+was that it kept 37 correct familiar predictions that confidence alone had
+rejected and lost one it had accepted, for a net gain of 36. Its weakness was
+that it detected 37 fewer novel examples.
 
 On splits 45 and 46, weighting confidence at 25\% narrowly beat equal weights
 (85.95\% versus 85.56\% balanced accuracy). On split 47, equal weights caught
 26 more novel images at the cost of four familiar predictions. We chose equal
 weights for V5. Its overall gain of 0.47 points masks a 10.51-point increase
 in familiar accuracy and a 2.25-point drop in novel detection.
+Figure~\ref{fig:v5-heldout-tradeoff} in Appendix~\ref{app:subclass-results}
+compares confidence alone with the V5 rule on the local holdouts.
 
 \section{Limitations and conclusion}
-The splits overlap and use one training seed. We used split 47 to choose the
-final weights, so it provides no independent test of V5. We would choose V4
-when accepting an unknown animal is costly and V5 when both groups matter
-equally. Their balanced subclass accuracies were 86.88\% and 91.01\%.
+\paragraph{Limitations and extensions.}
+We expect V5 to struggle when a novel breed closely resembles a familiar one.
+The classifier can be confident in the familiar breed, and the image can also
+be close to training examples of that breed. In that case both scores favor
+accepting the wrong label. We could test this explanation by holding out visually
+similar breeds and checking whether the model accepts them more often than
+visually distinct breeds held out under the same protocol.
+
+Our splits overlap and use one training seed. We used split 47 to choose the
+final weights. A follow-up could tune the rule on development splits, then use
+separate held-out subclasses for the final evaluation and repeat training with
+several seeds.
+
+\paragraph{Conclusion.}
+On both local splits, choosing fine-tuned checkpoints by familiar-label loss
+improved familiar subclass accuracy and reduced novel detection for both
+encoders. On the course test set, V4 and V5 made the same superclass decisions.
+We would choose V4 when catching novel subclasses matters most. V5 kept more
+correct familiar predictions and had a higher mean of familiar accuracy and
+novel detection (91.01\% versus 86.88\%).
 
 \paragraph{Contributions and code.}
 Rumeet Goradia built the evaluation pipeline and ran the CLIP, nearest-neighbor
@@ -395,4 +444,19 @@ Hierarchical Prototypes. \emph{HCOMP}, 2019.
 M.~Oquab et~al. DINOv2: Learning Robust Visual Features without Supervision.
 2023. \url{https://arxiv.org/abs/2304.07193}.
 \end{thebibliography}
+
+\clearpage
+\appendix
+\section{Additional subclass results}
+\label{app:subclass-results}
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/v5-heldout-tradeoff.pdf}
+\caption{Subclass accuracy on local evaluation splits 45--47. Both rules use
+the same classifier and superclass decisions. We fit the two rejection cutoffs
+on each split's calibration data to catch approximately the same number of
+novel examples.}
+\label{fig:v5-heldout-tradeoff}
+\end{figure}
+
 \end{document}
